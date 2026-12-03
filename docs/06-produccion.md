@@ -74,10 +74,14 @@ Se configuraron en Railway:
 | Prueba | Resultado |
 |---|---|
 | Deploy Docker | ✅ SUCCESS |
-| Migraciones Prisma (2) | ✅ aplicadas |
+| Migraciones Prisma (3) | ✅ aplicadas, incluida `bimonetary_ves` |
 | Seed idempotente | ✅ 5 niveles, 4 fees, 10 categorías, 4 carriers |
 | `/health/ready` | ✅ 200, DB up |
 | SPA `index.html` | ✅ 200 |
+| Tasa BCV Cotizave | ✅ `GET /api/v1/rates/current` 200, 934.2954 |
+| Histórico de tasa | ✅ persistido sin duplicados diarios |
+| Endpoints bimonetarios | ✅ `/wallet` devuelve `vesWallet`; dashboard devuelve `vesLiabilities` |
+| SPA producción | ✅ chip BCV y equivalencias en Bs visibles |
 | HSTS / CSP / CORP | ✅ presentes |
 | Login Master por HTTPS | ✅ |
 | Cookies `Secure` + `HttpOnly` para refresh | ✅ |
@@ -92,14 +96,15 @@ Se configuraron en Railway:
 
 1. **DNS:** apuntar `cudmarket.com` y `www` a Railway (ver sección 2).
 2. **Cambiar contraseña Master** y activar 2FA en Railway.
-3. **Configurar cuentas bancarias oficiales** desde el panel Master.
+3. **Configurar cuentas bancarias oficiales**, incluyendo al menos una cuenta **VES** para habilitar depósitos en bolívares. Sin una cuenta VES activa, los compradores no pueden recargar saldo Bs.
 4. **Revisar fees y niveles** con finanzas antes de operar.
-5. **Crear aliados y sucursales**, asociar transportadoras.
-6. **Configurar DeepSeek:** verificar que la clave sea válida; si no, el fallback local mantiene la búsqueda operativa.
-7. **Activar backups** de PostgreSQL y política de retención.
-8. **Configurar S3/R2** si se espera más de una réplica o se requiere almacenamiento externo.
-9. **Completar el checklist Go-Live** antes de habilitar dinero real.
-10. **Eliminar volúmenes huérfanos** de Railway si el panel lo permite (creados durante el aprovisionamiento).
+5. **Definir tasa BCV:** la integración ya consulta Cotizave automáticamente; el Master puede fijar una tasa manual auditada si el proveedor falla.
+6. **Crear aliados y sucursales**, asociar transportadoras.
+7. **Configurar DeepSeek:** verificar que la clave sea válida; si no, el fallback local mantiene la búsqueda operativa.
+8. **Activar backups** de PostgreSQL y política de retención.
+9. **Configurar S3/R2** si se espera más de una réplica o se requiere almacenamiento externo.
+10. **Completar el checklist Go-Live** antes de habilitar dinero real.
+11. **Eliminar volúmenes huérfanos** de Railway si el panel lo permite (creados durante el aprovisionamiento).
 
 ---
 
@@ -129,5 +134,7 @@ RAILWAY_TOKEN=... railway logs -p 7e4b6c6c-f452-48b0-a7d3-1ec9d531f19d -s cudmar
 |---|---|
 | `c29b574` | Release inicial completo |
 | `960b7a3` | Permisos de volumen, tracking de saldo retirable y rate limit de refresh |
+| `558d4dc` | Wallets USD/VES, tasa BCV Cotizave, congelamiento por operación y UI multimoneda |
+| `6dfad06` | Deduplicación del histórico diario de tasa |
 
-Estado actual: **aplicación operativa en Railway**, dominio personalizado pendiente de DNS.
+Estado actual: **aplicación operativa en Railway con USD/VES**, dominio personalizado pendiente de DNS y cuentas bancarias oficiales pendientes de configuración.
