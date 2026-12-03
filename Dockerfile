@@ -24,7 +24,7 @@ ENV NODE_ENV=production \
     UPLOAD_DIR=/app/uploads
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl ca-certificates curl \
+    && apt-get install -y --no-install-recommends openssl ca-certificates curl gosu \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/uploads /app/apps/api/public \
     && chown -R node:node /app
@@ -36,10 +36,12 @@ COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=build --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 COPY --from=build --chown=node:node /app/apps/api/public ./apps/api/public
 COPY --from=build --chown=node:node /app/apps/web/package.json ./apps/web/package.json
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
-USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD curl -fsS http://127.0.0.1:${PORT}/health/ready || exit 1
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["sh", "-c", "npx --no-install prisma migrate deploy --schema apps/api/prisma/schema.prisma && npx --no-install tsx apps/api/prisma/seed.ts && node apps/api/dist/server.js"]
