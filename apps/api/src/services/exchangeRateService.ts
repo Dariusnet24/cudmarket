@@ -103,17 +103,36 @@ export async function fetchCotizaveRate(): Promise<RateSnapshot> {
     if (Number.isNaN(effectiveDate.getTime())) {
       throw new AppError('Fecha efectiva de tasa inválida', 502, 'INVALID_RATE_DATE');
     }
-    const row = await prisma.exchangeRate.create({
-      data: {
+    const existing = await prisma.exchangeRate.findFirst({
+      where: {
         base: 'USD',
         quote: 'VES',
         market: 'bcv',
-        rate: new Prisma.Decimal(rate.toFixed(4)),
-        source: 'cotizave',
         effectiveDate,
-        raw: JSON.parse(JSON.stringify(reference)) as Prisma.InputJsonValue,
+        isManual: false,
       },
+      orderBy: { fetchedAt: 'desc' },
     });
+    const row =
+      existing && Number(existing.rate) === rate
+        ? await prisma.exchangeRate.update({
+            where: { id: existing.id },
+            data: {
+              fetchedAt: new Date(),
+              raw: JSON.parse(JSON.stringify(reference)) as Prisma.InputJsonValue,
+            },
+          })
+        : await prisma.exchangeRate.create({
+            data: {
+              base: 'USD',
+              quote: 'VES',
+              market: 'bcv',
+              rate: new Prisma.Decimal(rate.toFixed(4)),
+              source: 'cotizave',
+              effectiveDate,
+              raw: JSON.parse(JSON.stringify(reference)) as Prisma.InputJsonValue,
+            },
+          });
     const snapshot = toSnapshot(row);
     memory = { value: snapshot, expiresAt: Date.now() + CACHE_MS };
     logger.info(
