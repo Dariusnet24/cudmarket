@@ -1,0 +1,37 @@
+{
+  "name": "cudmarket",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CUDMarket - marketplace con custodia (escrow), validación QR y aliados logísticos",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @cudmarket/api",
+    "dev:web": "npm run dev --workspace @cudmarket/web",
+    "build": "npm run build --workspace @cudmarket/web && npm run build --workspace @cudmarket/api",
+    "build:api": "npm run build --workspace @cudmarket/api",
+    "build:web": "npm run build --workspace @cudmarket/web",
+    "start": "npm run start --workspace @cudmarket/api",
+    "test": "npm run test --workspace @cudmarket/api",
+    "lint": "npm run typecheck --workspace @cudmarket/api && npm run typecheck --workspace @cudmarket/web",
+    "prisma:generate": "npm run prisma:generate --workspace @cudmarket/api",
+    "prisma:migrate": "npm run prisma:migrate --workspace @cudmarket/api",
+    "db:seed": "npm run db:seed --workspace @cudmarket/api"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "argon2@0.45.2": true,
+    "esbuild@0.28.2": true,
+    "prisma@6.19.3": true
+  },
+  "overrides": {
+    "@types/express": "4.17.25",
+    "@types/express-serve-static-core": "4.19.9"
+  }
+}

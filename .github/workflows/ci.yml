@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, typecheck and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cudmarket
+          POSTGRES_PASSWORD: cudmarket
+          POSTGRES_DB: cudmarket
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cudmarket"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://cudmarket:cudmarket@localhost:5432/cudmarket?schema=public
+      JWT_ACCESS_SECRET: ci-access-secret-with-more-than-32-characters-000000
+      JWT_REFRESH_SECRET: ci-refresh-secret-with-more-than-32-characters-00000
+      QR_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      QR_HMAC_SECRET: ci-hmac-secret-with-more-than-32-characters-00000000
+      PII_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      APP_URL: http://localhost:4000
+      API_URL: http://localhost:4000
+      PUBLIC_WEB_URL: http://localhost:4000
+      SEED_MASTER_EMAIL: admin@cudmarket.com
+      SEED_MASTER_PASSWORD: CiMaster2026!Secure
+      COOKIE_SECURE: "false"
+      LOG_LEVEL: silent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema apps/api/prisma/schema.prisma
+      - name: Typecheck
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Apply migrations
+        run: npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+      - name: Seed
+        run: npx tsx apps/api/prisma/seed.ts
+      - name: Build
+        run: npm run build

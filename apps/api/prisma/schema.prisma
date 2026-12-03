@@ -1,0 +1,1022 @@
+// CUDMarket - esquema relacional de producción
+// PostgreSQL + Prisma ORM. Todos los montos se almacenan en centavos (enteros)
+// para evitar errores de punto flotante. Las tablas financieras son inmutables
+// a nivel de aplicación y se respaldan con un ledger append-only.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------- ENUMS --------------------------------------
+
+enum Role {
+  BUYER
+  SELLER
+  PARTNER
+  SUBADMIN
+  MASTER
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING_VERIFICATION
+  SUSPENDED
+  BANNED
+}
+
+enum KycStatus {
+  NOT_SUBMITTED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SellerType {
+  NATURAL
+  LEGAL
+}
+
+enum SellerStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum ProductCondition {
+  NEW
+  USED
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  PAUSED
+  REJECTED
+  SOLD
+  ARCHIVED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  ESCROW_HELD
+  AWAITING_DROPOFF
+  IN_INSPECTION
+  INSPECTION_REJECTED
+  IN_TRANSIT
+  READY_FOR_PICKUP
+  COMPLETED
+  DISPUTED
+  CANCELLED
+  REFUNDED
+}
+
+enum EscrowStatus {
+  NONE
+  HELD
+  RELEASED
+  REFUNDED
+}
+
+enum DeliveryMethod {
+  PICKUP
+  SHIPPING
+}
+
+enum DepositStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+  CANCELLED
+}
+
+enum LedgerType {
+  DEPOSIT_CREDIT
+  DEPOSIT_FEE
+  ESCROW_HOLD
+  ESCROW_RELEASE
+  ESCROW_REFUND
+  SALE_EARNING
+  PLATFORM_COMMISSION
+  WITHDRAWAL_DEBIT
+  WITHDRAWAL_FEE
+  ADJUSTMENT_CREDIT
+  ADJUSTMENT_DEBIT
+  CHARGEBACK
+}
+
+enum LedgerDirection {
+  CREDIT
+  DEBIT
+}
+
+enum QrPurpose {
+  SELLER_DROP_OFF
+  BUYER_PICKUP
+}
+
+enum AppealType {
+  ORDER
+  REPUTATION
+}
+
+enum AppealStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_BUYER
+  RESOLVED_SELLER
+  REJECTED
+  WITHDRAWN
+}
+
+enum ForumStatus {
+  OPEN
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+enum FileKind {
+  KYC_DOCUMENT
+  SELFIE
+  PRODUCT_IMAGE
+  PRODUCT_VIDEO
+  DEPOSIT_PROOF
+  APPEAL_EVIDENCE
+  AVATAR
+  INSPECTION_PHOTO
+}
+
+enum ShippingStatus {
+  CREATED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+}
+
+// ----------------------------- USUARIOS -----------------------------------
+
+model User {
+  id               String     @id @default(uuid()) @db.Uuid
+  email            String     @unique @db.VarChar(254)
+  passwordHash     String
+  fullName         String     @db.VarChar(160)
+  phone            String?    @db.VarChar(32)
+  role             Role       @default(BUYER)
+  status           UserStatus @default(ACTIVE)
+  avatarUrl        String?
+  emailVerifiedAt  DateTime?
+  kycStatus        KycStatus  @default(NOT_SUBMITTED)
+  isLegalEntity    Boolean    @default(false)
+  companyName      String?    @db.VarChar(200)
+  rif              String?    @db.VarChar(32)
+  idNumber         String?    @db.VarChar(32)
+  lastLoginAt      DateTime?
+  failedLoginCount Int        @default(0)
+  lockedUntil      DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  sessions               RefreshSession[]
+  kycVerifications       KycVerification[]
+  sellerProfile          SellerProfile?
+  partnerProfile         PartnerProfile?
+  adminPermissions       SubAdminPermission[]
+  wallet                 Wallet?
+  agencies               UserAgency[]
+  bankAccounts           UserBankAccount[]
+  products               Product[]
+  ordersBought           Order[]               @relation("OrderBuyer")
+  ordersSold             Order[]               @relation("OrderSeller")
+  deposits               DepositRequest[]      @relation("DepositUser")
+  depositsReviewed       DepositRequest[]      @relation("DepositReviewer")
+  withdrawals            WithdrawalRequest[]   @relation("WithdrawalUser")
+  withdrawalsReviewed    WithdrawalRequest[]   @relation("WithdrawalReviewer")
+  appealsOpened          Appeal[]              @relation("AppealOpenedBy")
+  appealsAgainst         Appeal[]              @relation("AppealAgainst")
+  appealsResolved        Appeal[]              @relation("AppealResolvedBy")
+  reviewsWritten         Review[]              @relation("ReviewBuyer")
+  reviewsReceived        Review[]              @relation("ReviewSeller")
+  forumSuggestions       ForumSuggestion[]
+  forumVotes             ForumVote[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  files                  FileObject[]
+  qrIssued               QrToken[]             @relation("QrIssuedTo")
+  qrUsed                 QrToken[]             @relation("QrUsedBy")
+  trackingEvents         TrackingEvent[]
+  inspections            Inspection[]
+  banksCreated           PlatformBankAccount[] @relation("BankCreatedBy")
+  settingsUpdated        PlatformSetting[]     @relation("SettingUpdatedBy")
+  levelsUpdated          SellerLevel[]         @relation("LevelUpdatedBy")
+  insightsCreated        AiInsight[]
+  createdCarriers        Carrier[]             @relation("CarrierCreatedBy")
+  branchCarriers         BranchCarrier[]
+  orderHistory           OrderStatusHistory[]
+  forumComments          ForumComment[]
+  broadcastNotifications Notification[]        @relation("NotificationSender")
+
+  @@index([role, status])
+  @@index([kycStatus])
+  @@index([createdAt])
+}
+
+model RefreshSession {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @db.Uuid
+  tokenHash       String    @unique
+  familyId        String    @db.Uuid
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  replacedByToken String?
+  ip              String?   @db.VarChar(64)
+  userAgent       String?   @db.VarChar(400)
+  createdAt       DateTime  @default(now())
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([familyId])
+}
+
+model SubAdminPermission {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  permission  String   @db.VarChar(64)
+  grantedById String?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permission])
+  @@index([permission])
+}
+
+// ----------------------------- KYC ----------------------------------------
+
+model KycVerification {
+  id                      String    @id @default(uuid()) @db.Uuid
+  userId                  String    @db.Uuid
+  fullName                String    @db.VarChar(160)
+  documentType            String    @db.VarChar(32)
+  documentNumberEncrypted String
+  documentNumberLast4     String    @db.VarChar(4)
+  rifEncrypted            String?
+  birthDate               DateTime?
+  address                 String?   @db.VarChar(500)
+  documentFrontUrl        String
+  documentBackUrl         String?
+  selfieUrl               String
+  status                  KycStatus @default(PENDING)
+  reviewedById            String?   @db.Uuid
+  reviewNotes             String?   @db.VarChar(1000)
+  submittedAt             DateTime  @default(now())
+  reviewedAt              DateTime?
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status, submittedAt])
+}
+
+// ----------------------------- ALIADOS / SUCURSALES ----------------------
+
+model PartnerProfile {
+  id           String          @id @default(uuid()) @db.Uuid
+  userId       String          @unique @db.Uuid
+  businessName String          @db.VarChar(200)
+  rif          String?         @db.VarChar(32)
+  phone        String?         @db.VarChar(32)
+  status       SellerStatus    @default(PENDING)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branches     PartnerBranch[]
+}
+
+model PartnerBranch {
+  id             String   @id @default(uuid()) @db.Uuid
+  partnerId      String   @db.Uuid
+  name           String   @db.VarChar(160)
+  code           String   @unique @db.VarChar(24)
+  address        String   @db.VarChar(400)
+  city           String   @db.VarChar(100)
+  state          String   @db.VarChar(100)
+  country        String   @default("Venezuela") @db.VarChar(80)
+  phone          String?  @db.VarChar(32)
+  email          String?  @db.VarChar(254)
+  openingHours   String?  @db.VarChar(200)
+  latitude       Float?
+  longitude      Float?
+  isActive       Boolean  @default(true)
+  acceptsPickup  Boolean  @default(true)
+  acceptsDropoff Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  partner       PartnerProfile  @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  agencies      UserAgency[]
+  carriers      BranchCarrier[]
+  dropoffOrders Order[]         @relation("DropoffBranch")
+  pickupOrders  Order[]         @relation("PickupBranch")
+  inspections   Inspection[]
+
+  @@index([city, state, isActive])
+  @@index([partnerId])
+}
+
+model Carrier {
+  id           String          @id @default(uuid()) @db.Uuid
+  name         String          @unique @db.VarChar(160)
+  code         String          @unique @db.VarChar(32)
+  phone        String?         @db.VarChar(32)
+  trackingUrl  String?
+  baseFeeCents Int             @default(500)
+  logoUrl      String?
+  isActive     Boolean         @default(true)
+  createdById  String?         @db.Uuid
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  createdBy    User?           @relation("CarrierCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  branches     BranchCarrier[]
+  orders       Order[]
+  shipments    Shipment[]
+}
+
+model BranchCarrier {
+  id          String        @id @default(uuid()) @db.Uuid
+  branchId    String        @db.Uuid
+  carrierId   String        @db.Uuid
+  createdById String?       @db.Uuid
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  branch      PartnerBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  carrier     Carrier       @relation(fields: [carrierId], references: [id], onDelete: Cascade)
+  createdBy   User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, carrierId])
+  @@index([carrierId])
+}
+
+model UserAgency {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @db.Uuid
+  branchId  String        @db.Uuid
+  label     String?       @db.VarChar(80)
+  isDefault Boolean       @default(false)
+  createdAt DateTime      @default(now())
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch    PartnerBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, branchId])
+  @@index([branchId])
+}
+
+// ----------------------------- VENDEDORES / CATALOGO ---------------------
+
+model SellerProfile {
+  id                String       @id @default(uuid()) @db.Uuid
+  userId            String       @unique @db.Uuid
+  storeName         String       @db.VarChar(160)
+  slug              String       @unique @db.VarChar(180)
+  bio               String?      @db.VarChar(1000)
+  sellerType        SellerType   @default(NATURAL)
+  status            SellerStatus @default(PENDING)
+  levelId           String?      @db.Uuid
+  ratingAvg         Float        @default(0)
+  ratingCount       Int          @default(0)
+  completedOrders   Int          @default(0)
+  salesVolumeCents  Int          @default(0)
+  totalRevenueCents Int          @default(0)
+  responseRate      Float        @default(0)
+  reviewNotes       String?      @db.VarChar(1000)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level             SellerLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
+
+  @@index([status, ratingAvg])
+  @@index([levelId])
+}
+
+model SellerLevel {
+  id                 String          @id @default(uuid()) @db.Uuid
+  name               String          @unique @db.VarChar(60)
+  badge              String          @db.VarChar(60)
+  color              String          @default("#C9A227") @db.VarChar(16)
+  minVolumeCents     Int             @default(0)
+  minRating          Float           @default(0)
+  minCompletedOrders Int             @default(0)
+  commissionBps      Int             @default(800)
+  benefits           String?         @db.VarChar(500)
+  sortOrder          Int             @default(0)
+  isActive           Boolean         @default(true)
+  updatedById        String?         @db.Uuid
+  updatedAt          DateTime        @updatedAt
+  sellers            SellerProfile[]
+  updatedBy          User?           @relation("LevelUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([sortOrder])
+}
+
+model Category {
+  id        String     @id @default(uuid()) @db.Uuid
+  name      String     @db.VarChar(100)
+  slug      String     @unique @db.VarChar(120)
+  icon      String?    @db.VarChar(60)
+  parentId  String?    @db.Uuid
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  parent    Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Category[] @relation("CategoryTree")
+  products  Product[]
+
+  @@index([parentId, isActive])
+}
+
+model Product {
+  id              String           @id @default(uuid()) @db.Uuid
+  sellerId        String           @db.Uuid
+  categoryId      String           @db.Uuid
+  title           String           @db.VarChar(180)
+  slug            String           @unique @db.VarChar(220)
+  description     String           @db.Text
+  condition       ProductCondition
+  priceCents      Int
+  stock           Int              @default(1)
+  status          ProductStatus    @default(DRAFT)
+  brand           String?          @db.VarChar(100)
+  model           String?          @db.VarChar(100)
+  city            String?          @db.VarChar(100)
+  state           String?          @db.VarChar(100)
+  weightGrams     Int?
+  videoUrl        String?
+  videoVerified   Boolean          @default(false)
+  rejectionReason String?          @db.VarChar(1000)
+  viewCount       Int              @default(0)
+  publishedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  seller          User             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  category        Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images          ProductImage[]
+  orders          Order[]
+
+  @@index([status, publishedAt])
+  @@index([categoryId, status])
+  @@index([sellerId, status])
+  @@index([priceCents])
+  @@index([condition])
+  @@index([title])
+}
+
+model ProductImage {
+  id        String  @id @default(uuid()) @db.Uuid
+  productId String  @db.Uuid
+  url       String
+  alt       String? @db.VarChar(180)
+  sortOrder Int     @default(0)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+}
+
+// ----------------------------- ORDENES / ESCROW ---------------------------
+
+model Order {
+  id               String         @id @default(uuid()) @db.Uuid
+  orderNumber      String         @unique @db.VarChar(32)
+  clientRequestId  String?        @unique @db.VarChar(100)
+  buyerId          String         @db.Uuid
+  sellerId         String         @db.Uuid
+  productId        String         @db.Uuid
+  quantity         Int            @default(1)
+  currency         String         @default("USD") @db.VarChar(3)
+  unitPriceCents   Int
+  subtotalCents    Int
+  shippingCents    Int            @default(0)
+  platformFeeCents Int
+  sellerNetCents   Int
+  totalCents       Int
+  buyerWithdrawableSpentCents Int @default(0)
+  commissionBps    Int
+  status           OrderStatus    @default(PENDING_PAYMENT)
+  escrowStatus     EscrowStatus   @default(NONE)
+  deliveryMethod   DeliveryMethod
+  carrierId        String?        @db.Uuid
+  dropoffBranchId  String?        @db.Uuid
+  pickupBranchId   String         @db.Uuid
+  buyerNotes       String?        @db.VarChar(1000)
+  sellerNotes      String?        @db.VarChar(1000)
+  trackingCode     String?        @db.VarChar(80)
+  productTitle     String         @db.VarChar(180)
+  productImageUrl  String?
+  escrowHeldAt     DateTime?
+  inspectionAt     DateTime?
+  shippedAt        DateTime?
+  readyAt          DateTime?
+  completedAt      DateTime?
+  cancelledAt      DateTime?
+  cancelReason     String?        @db.VarChar(1000)
+  refundReason     String?        @db.VarChar(1000)
+  refundedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  buyer          User                 @relation("OrderBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  seller         User                 @relation("OrderSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+  product        Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  carrier        Carrier?             @relation(fields: [carrierId], references: [id], onDelete: SetNull)
+  dropoffBranch  PartnerBranch?       @relation("DropoffBranch", fields: [dropoffBranchId], references: [id], onDelete: SetNull)
+  pickupBranch   PartnerBranch        @relation("PickupBranch", fields: [pickupBranchId], references: [id], onDelete: Restrict)
+  inspection     Inspection?
+  shipment       Shipment?
+  qrTokens       QrToken[]
+  trackingEvents TrackingEvent[]
+  history        OrderStatusHistory[]
+  review         Review?
+  appeal         Appeal?
+
+  @@index([buyerId, createdAt])
+  @@index([sellerId, createdAt])
+  @@index([status, createdAt])
+  @@index([escrowStatus])
+  @@index([productId])
+  @@index([pickupBranchId])
+}
+
+model OrderStatusHistory {
+  id         String       @id @default(uuid()) @db.Uuid
+  orderId    String       @db.Uuid
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  note       String?      @db.VarChar(1000)
+  actorId    String?      @db.Uuid
+  createdAt  DateTime     @default(now())
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor      User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+model QrToken {
+  id             String    @id @default(uuid()) @db.Uuid
+  jti            String    @unique @db.Uuid
+  orderId        String    @db.Uuid
+  purpose        QrPurpose
+  issuedToUserId String    @db.Uuid
+  expiresAt      DateTime
+  usedAt         DateTime?
+  usedByUserId   String?   @db.Uuid
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  issuedTo       User      @relation("QrIssuedTo", fields: [issuedToUserId], references: [id], onDelete: Cascade)
+  usedBy         User?     @relation("QrUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, purpose])
+  @@index([expiresAt])
+}
+
+model Inspection {
+  id              String        @id @default(uuid()) @db.Uuid
+  orderId         String        @unique @db.Uuid
+  partnerId       String        @db.Uuid
+  branchId        String        @db.Uuid
+  matchesImages   Boolean
+  hasDamage       Boolean
+  isNew           Boolean
+  conditionNotes  String        @db.VarChar(2000)
+  photos          Json?
+  accepted        Boolean
+  rejectionReason String?       @db.VarChar(1000)
+  createdAt       DateTime      @default(now())
+  order           Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  partner         User          @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  branch          PartnerBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, createdAt])
+}
+
+model Shipment {
+  id             String          @id @default(uuid()) @db.Uuid
+  orderId        String          @unique @db.Uuid
+  carrierId      String          @db.Uuid
+  trackingNumber String          @db.VarChar(100)
+  status         ShippingStatus  @default(CREATED)
+  shippedAt      DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  carrier        Carrier         @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  events         TrackingEvent[]
+
+  @@index([trackingNumber])
+}
+
+model TrackingEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  orderId     String    @db.Uuid
+  shipmentId  String?   @db.Uuid
+  status      String    @db.VarChar(60)
+  description String    @db.VarChar(500)
+  location    String?   @db.VarChar(200)
+  actorId     String?   @db.Uuid
+  occurredAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  shipment    Shipment? @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  actor       User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, occurredAt])
+}
+
+// ----------------------------- WALLET -------------------------------------
+
+model Wallet {
+  id                  String        @id @default(uuid()) @db.Uuid
+  userId              String        @unique @db.Uuid
+  currency            String        @default("USD") @db.VarChar(3)
+  availableCents      Int           @default(0)
+  escrowCents         Int           @default(0)
+  pendingCents        Int           @default(0)
+  withdrawableCents   Int           @default(0)
+  totalDepositedCents Int           @default(0)
+  totalWithdrawnCents Int           @default(0)
+  version             Int           @default(0)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledger              LedgerEntry[]
+
+  @@index([updatedAt])
+}
+
+model LedgerEntry {
+  id                     String          @id @default(uuid()) @db.Uuid
+  walletId               String          @db.Uuid
+  userId                 String          @db.Uuid
+  type                   LedgerType
+  direction              LedgerDirection
+  amountCents            Int
+  availableAfterCents    Int
+  escrowAfterCents       Int
+  pendingAfterCents      Int
+  withdrawableAfterCents Int
+  referenceType          String?         @db.VarChar(40)
+  referenceId            String?         @db.Uuid
+  description            String          @db.VarChar(300)
+  idempotencyKey         String          @unique @db.VarChar(120)
+  metadata               Json?
+  createdAt              DateTime        @default(now())
+  wallet                 Wallet          @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([userId, createdAt])
+  @@index([referenceType, referenceId])
+}
+
+// Contabilidad de la plataforma (comisiones, fees y ajustes). Append-only.
+model PlatformLedgerEntry {
+  id             String          @id @default(uuid()) @db.Uuid
+  type           String          @db.VarChar(40)
+  direction      LedgerDirection
+  amountCents    Int
+  referenceType  String?         @db.VarChar(40)
+  referenceId    String?         @db.Uuid
+  description    String          @db.VarChar(300)
+  idempotencyKey String          @unique @db.VarChar(120)
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+
+  @@index([type, createdAt])
+  @@index([referenceType, referenceId])
+}
+
+// ----------------------------- DEPOSITOS / RETIROS ------------------------
+
+model PlatformBankAccount {
+  id                     String           @id @default(uuid()) @db.Uuid
+  bankName               String           @db.VarChar(120)
+  accountHolder          String           @db.VarChar(180)
+  accountNumberEncrypted String
+  accountNumberLast4     String           @db.VarChar(4)
+  accountType            String           @db.VarChar(40)
+  rif                    String?          @db.VarChar(32)
+  currency               String           @default("USD") @db.VarChar(3)
+  instructions           String?          @db.VarChar(1000)
+  isActive               Boolean          @default(true)
+  createdById            String?          @db.Uuid
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  createdBy              User?            @relation("BankCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deposits               DepositRequest[]
+
+  @@index([isActive])
+}
+
+model DepositFeeTier {
+  id             String   @id @default(uuid()) @db.Uuid
+  label          String   @db.VarChar(80)
+  minAmountCents Int
+  maxAmountCents Int?
+  feeBps         Int
+  isActive       Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model DepositRequest {
+  id                     String               @id @default(uuid()) @db.Uuid
+  userId                 String               @db.Uuid
+  amountCents            Int
+  feeBps                 Int
+  feeCents               Int
+  netCents               Int
+  method                 String               @default("TRANSFER") @db.VarChar(40)
+  senderName             String               @db.VarChar(180)
+  senderBank             String               @db.VarChar(120)
+  senderAccountEncrypted String
+  senderAccountLast4     String               @db.VarChar(4)
+  bankReference          String               @db.VarChar(100)
+  proofUrl               String?
+  bankAccountId          String?              @db.Uuid
+  status                 DepositStatus        @default(PENDING)
+  reviewedById           String?              @db.Uuid
+  reviewNotes            String?              @db.VarChar(1000)
+  reviewedAt             DateTime?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  user                   User                 @relation("DepositUser", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy             User?                @relation("DepositReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  bankAccount            PlatformBankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, bankReference])
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+model UserBankAccount {
+  id                     String   @id @default(uuid()) @db.Uuid
+  userId                 String   @db.Uuid
+  bankName               String   @db.VarChar(120)
+  accountHolder          String   @db.VarChar(180)
+  accountNumberEncrypted String
+  accountNumberLast4     String   @db.VarChar(4)
+  accountType            String   @db.VarChar(40)
+  documentId             String?  @db.VarChar(32)
+  isDefault              Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model WithdrawalRequest {
+  id                     String           @id @default(uuid()) @db.Uuid
+  userId                 String           @db.Uuid
+  amountCents            Int
+  feeCents               Int              @default(0)
+  netCents               Int
+  bankName               String           @db.VarChar(120)
+  accountHolder          String           @db.VarChar(180)
+  accountNumberEncrypted String
+  accountNumberLast4     String           @db.VarChar(4)
+  accountType            String           @db.VarChar(40)
+  documentId             String?          @db.VarChar(32)
+  status                 WithdrawalStatus @default(PENDING)
+  reviewedById           String?          @db.Uuid
+  reviewNotes            String?          @db.VarChar(1000)
+  paymentReference       String?          @db.VarChar(120)
+  reviewedAt             DateTime?
+  paidAt                 DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  user                   User             @relation("WithdrawalUser", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy             User?            @relation("WithdrawalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+// ----------------------------- REVIEWS / APELACIONES ---------------------
+
+model Review {
+  id                  String   @id @default(uuid()) @db.Uuid
+  orderId             String   @unique @db.Uuid
+  buyerId             String   @db.Uuid
+  sellerId            String   @db.Uuid
+  rating              Int
+  communicationRating Int?
+  comment             String?  @db.VarChar(1500)
+  sellerReply         String?  @db.VarChar(1000)
+  createdAt           DateTime @default(now())
+  order               Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  buyer               User     @relation("ReviewBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  seller              User     @relation("ReviewSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId, createdAt])
+}
+
+model Appeal {
+  id                  String           @id @default(uuid()) @db.Uuid
+  reference           String           @unique @db.VarChar(32)
+  orderId             String?          @unique @db.Uuid
+  openedById          String           @db.Uuid
+  againstUserId       String?          @db.Uuid
+  type                AppealType
+  subject             String           @db.VarChar(180)
+  description         String           @db.Text
+  previousOrderStatus OrderStatus?
+  status              AppealStatus     @default(OPEN)
+  resolution          String?          @db.Text
+  refundAmountCents   Int?             @default(0)
+  resolvedById        String?          @db.Uuid
+  resolvedAt          DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  order               Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  openedBy            User             @relation("AppealOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
+  against             User?            @relation("AppealAgainst", fields: [againstUserId], references: [id], onDelete: SetNull)
+  resolvedBy          User?            @relation("AppealResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  evidence            AppealEvidence[]
+  messages            AppealMessage[]
+
+  @@index([status, createdAt])
+  @@index([openedById])
+}
+
+model AppealEvidence {
+  id        String   @id @default(uuid()) @db.Uuid
+  appealId  String   @db.Uuid
+  url       String
+  mimeType  String?  @db.VarChar(100)
+  createdAt DateTime @default(now())
+  appeal    Appeal   @relation(fields: [appealId], references: [id], onDelete: Cascade)
+
+  @@index([appealId])
+}
+
+model AppealMessage {
+  id         String   @id @default(uuid()) @db.Uuid
+  appealId   String   @db.Uuid
+  authorId   String   @db.Uuid
+  body       String   @db.VarChar(3000)
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  appeal     Appeal   @relation(fields: [appealId], references: [id], onDelete: Cascade)
+
+  @@index([appealId, createdAt])
+}
+
+// ----------------------------- FORO / IA ---------------------------------
+
+model ForumSuggestion {
+  id         String         @id @default(uuid()) @db.Uuid
+  authorId   String         @db.Uuid
+  title      String         @db.VarChar(180)
+  body       String         @db.Text
+  category   String         @default("GENERAL") @db.VarChar(40)
+  status     ForumStatus    @default(OPEN)
+  upvotes    Int            @default(0)
+  aiCluster  String?        @db.VarChar(100)
+  aiPriority Int            @default(0)
+  aiSummary  String?        @db.VarChar(1000)
+  isPinned   Boolean        @default(false)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  author     User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  votes      ForumVote[]
+  comments   ForumComment[]
+
+  @@index([status, upvotes])
+  @@index([aiPriority])
+}
+
+model ForumVote {
+  id           String          @id @default(uuid()) @db.Uuid
+  suggestionId String          @db.Uuid
+  userId       String          @db.Uuid
+  createdAt    DateTime        @default(now())
+  suggestion   ForumSuggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([suggestionId, userId])
+}
+
+model ForumComment {
+  id           String          @id @default(uuid()) @db.Uuid
+  suggestionId String          @db.Uuid
+  authorId     String          @db.Uuid
+  body         String          @db.VarChar(2000)
+  createdAt    DateTime        @default(now())
+  suggestion   ForumSuggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  author       User            @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([suggestionId, createdAt])
+}
+
+model AiInsight {
+  id          String   @id @default(uuid()) @db.Uuid
+  scope       String   @db.VarChar(50)
+  result      Json
+  model       String?  @db.VarChar(80)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([scope, createdAt])
+}
+
+// ----------------------------- CONFIG / AUDITORIA ------------------------
+
+model PlatformSetting {
+  key         String   @id @db.VarChar(100)
+  value       Json
+  category    String   @default("GENERAL") @db.VarChar(50)
+  description String?  @db.VarChar(500)
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt
+  updatedBy   User?    @relation("SettingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  actorRole  String?  @db.VarChar(30)
+  action     String   @db.VarChar(100)
+  entityType String   @db.VarChar(60)
+  entityId   String?  @db.VarChar(80)
+  before     Json?
+  after      Json?
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(400)
+  requestId  String?  @db.VarChar(80)
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  type        String    @db.VarChar(50)
+  title       String    @db.VarChar(160)
+  body        String    @db.VarChar(1000)
+  data        Json?
+  readAt      DateTime?
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdBy   User?     @relation("NotificationSender", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId, readAt, createdAt])
+}
+
+model FileObject {
+  id         String   @id @default(uuid()) @db.Uuid
+  ownerId    String   @db.Uuid
+  kind       FileKind
+  storage    String   @default("local") @db.VarChar(20)
+  storageKey String   @db.VarChar(500)
+  url        String
+  mimeType   String   @db.VarChar(120)
+  sizeBytes  Int
+  checksum   String?  @db.VarChar(128)
+  createdAt  DateTime @default(now())
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, kind])
+}
+
+// ----------------------------- RATE LIMIT PERSISTENCE --------------------
+
+model RateLimitBucket {
+  key       String   @id @db.VarChar(200)
+  points    Int      @default(0)
+  expiresAt DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([expiresAt])
+}
