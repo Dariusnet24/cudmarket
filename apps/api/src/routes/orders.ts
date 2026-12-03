@@ -189,6 +189,7 @@ router.post(
           sellerId: product.sellerId,
           productId: product.id,
           quantity: req.body.quantity,
+          currency: paymentCurrency,
           unitPriceCents: product.priceCents,
           subtotalCents: amounts.subtotalCents,
           shippingCents,
