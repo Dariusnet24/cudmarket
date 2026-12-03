@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { api, assetUrl } from '../lib/api';
 import type { Category, Product } from '../types';
-import { money } from '../lib/format';
+import { money, formatRate } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { ProductCard } from '../components/ProductCard';
 import { Card, Spinner } from '../components/ui';
 
@@ -36,6 +37,7 @@ export default function HomePage() {
   const [data, setData] = useState<HomeData | null>(null);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
+  const { rate } = useRate();
 
   useEffect(() => {
     api
@@ -78,6 +80,11 @@ export default function HomePage() {
                 <Search size={17} /> Buscar
               </button>
             </form>
+            <div className="hero-bcv">
+              <span>Precios en USD</span>
+              <span>·</span>
+              <span>Bs. {rate ? formatRate(rate.rate) : '—'} por USD (BCV)</span>
+            </div>
             <div className="hero-search-hint">
               <Sparkles size={14} /> Búsqueda con IA: entiende errores, sinónimos y frases completas.
             </div>

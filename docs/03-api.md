@@ -37,6 +37,26 @@ Códigos relevantes: `VALIDATION_ERROR` (422), `UNAUTHORIZED` (401), `FORBIDDEN`
 | GET | `/api/v1/public/config` | — | Settings públicos (montos mínimos, fee range) |
 | GET | `/api/v1/public/sellers/:slug` | — | Tienda pública, productos y reseñas |
 | GET | `/api/v1/public/origin-check` | — | Diagnóstico CORS (dev/ops) |
+| GET | `/api/v1/rates/current` | — | Tasa BCV vigente (USD→VES) |
+| GET | `/api/v1/rates/history?limit=30` | — | Histórico de tasas BCV |
+
+```json
+{
+  "data": {
+    "base": "USD",
+    "quote": "VES",
+    "market": "bcv",
+    "rate": 934.2954,
+    "effectiveDate": "2026-12-03",
+    "fetchedAt": "2026-12-03T04:00:00.000Z",
+    "source": "cotizave",
+    "isManual": false,
+    "stale": false
+  }
+}
+```
+
+La tasa se consulta en Cotizave (`https://api.cotizave.com/v1/fx/public/rates`, mercado `reference`). Si el proveedor falla, se devuelve la última tasa conocida con `stale=true`. Si no existe ninguna, la API responde `503 EXCHANGE_RATE_UNAVAILABLE`.
 
 ---
 
@@ -218,13 +238,20 @@ Idempotency-Key: 7e2d...
   "deliveryMethod": "PICKUP",
   "pickupBranchId": "uuid",
   "carrierId": "uuid",
-  "buyerNotes": "Retiro el sábado"
+  "buyerNotes": "Retiro el sábado",
+  "paymentCurrency": "VES"
 }
 ```
 
+`paymentCurrency`: `USD` (default) o `VES`.
+
+- En `VES`, el backend congela la tasa BCV del momento y devuelve `exchangeRate`, `totalVesCents`, `subtotalVesCents`, `shippingVesCents`, `platformFeeVesCents` y `sellerNetVesCents`.
+- El comprador debe tener saldo suficiente en `VesWallet`; el escrow se retiene en Bs.
+- En `USD`, los campos `*Cents` y el escrow son en dólares.
 - `PICKUP`: `shippingCents = 0`.
 - `SHIPPING`: requiere `carrierId` activo y asociado a la sucursal.
 - La orden se crea y retiene escrow en la misma transacción serializable.
+- La tasa de una orden **no se recalcula** aunque Cotizave publique otra tasa después.
 
 QR:
 
@@ -241,21 +268,22 @@ Respuesta: `image` (data URL PNG), `token` (cadena cifrada), `expiresAt`, `branc
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| GET | `/wallet` | Bearer | Saldos + últimos movimientos |
-| GET | `/wallet/ledger` | Bearer | Ledger paginado (`?type=`) |
-| GET | `/wallet/deposit-info` | Bearer | Cuentas oficiales, mínimos, bandas |
-| POST | `/wallet/deposit-quote` | Bearer | Fee/neto para un monto |
-| POST | `/wallet/deposits` | Bearer | Registra depósito manual |
-| GET | `/wallet/deposits` | Bearer | Historial |
-| POST | `/wallet/withdrawals` | BEARER + KYC | Solicita retiro (solo retirable) |
-| GET | `/wallet/withdrawals` | Bearer | Historial |
+| GET | `/wallet` | Bearer | Saldos USD y VES + últimos movimientos + tasa |
+| GET | `/wallet/ledger` | Bearer | Ledger USD paginado (`?type=`) |
+| GET | `/wallet/ves-ledger` | Bearer | Ledger VES paginado (`?type=`) |
+| GET | `/wallet/deposit-info` | Bearer | Cuentas oficiales, mínimos, bandas, tasa |
+| POST | `/wallet/deposit-quote` | Bearer | Fee/neto para un monto (`currency` USD/VES) |
+| POST | `/wallet/deposits` | Bearer | Registra depósito manual en la moneda de la cuenta |
+| GET | `/wallet/deposits` | Bearer | Historial (incluye `currency`) |
+| POST | `/wallet/withdrawals` | BEARER + KYC | Solicita retiro en la moneda de la cuenta destino |
+| GET | `/wallet/withdrawals` | Bearer | Historial (incluye `currency`) |
 | POST | `/wallet/withdrawals/:id/cancel` | Bearer | Cancela retiro pendiente |
 
-Depósito:
+Depósito USD o VES:
 
 ```json
 {
-  "amountCents": 100000,
+  "amountCents": 50000000,
   "bankAccountId": "uuid",
   "senderName": "María Pérez",
   "senderBank": "Banesco",
@@ -265,7 +293,12 @@ Depósito:
 }
 ```
 
-Regla de retiro: `withdrawableCents` proviene solo de ventas completadas o crédito verificado de admin. Los depósitos no son retirables.
+- La moneda se deriva de `PlatformBankAccount.currency`; para VES `amountCents` está en centavos de bolívar.
+- El depósito VES congela `exchangeRate` y guarda `usdEquivalentCents`; la aprobación acredita `VesWallet` y el fee se registra en `PlatformLedgerEntry` con `currency=VES`.
+- `deposit-quote` acepta `{ "amountCents": 50000000, "currency": "VES" }`.
+- Retiros: la moneda se deriva de `UserBankAccount.currency`; solo se usa el `withdrawableCents` de esa wallet. No hay conversión al pagar.
+
+Regla de retiro: `withdrawableCents` proviene solo de ventas completadas o crédito verificado de admin. Los depósitos no son retirables, en ninguna moneda.
 
 ---
 
@@ -395,6 +428,21 @@ Todas las rutas requieren `SUBADMIN` o `MASTER`; los permisos se indican entre c
 | POST | `/forum/analyze` | `forum.moderate` |
 | GET | `/audit-logs` | `audit.view` |
 | GET | `/finance/summary` | `finance.view` |
+| GET | `/exchange-rate` | `settings.manage` o `finance.view` |
+| POST | `/exchange-rate/refresh` | **MASTER** |
+| POST | `/exchange-rate/manual` | **MASTER** |
+
+Tasa manual:
+
+```json
+{
+  "rate": 934.2954,
+  "effectiveDate": "2026-12-03",
+  "reason": "Corrección verificada contra publicación del BCV"
+}
+```
+
+La tasa manual se guarda con `isManual=true`, fuente `manual` y auditoría. Solo afecta nuevas operaciones; las órdenes y depósitos ya creados conservan su tasa congelada.
 
 ---
 

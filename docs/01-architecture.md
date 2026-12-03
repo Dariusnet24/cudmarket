@@ -229,6 +229,8 @@ flowchart TD
 
 ### 6.1 Buckets
 
+Existen dos wallets independientes por usuario: una USD (`Wallet`) y una VES (`VesWallet`).
+
 | Bucket | Uso |
 |---|---|
 | `availableCents` | Saldo gastable en compras |
@@ -268,6 +270,18 @@ Editable por Master, con validación anti-solapamiento y rango global configurab
 | Diamante | $75,000 | 4.8 | 300 | 2.5% |
 
 El vendedor sube automáticamente al mejor nivel que cumple. La comisión se congela por orden.
+
+### 6.5 Bimoneda USD/VES y tasa BCV
+
+- **Fuente:** Cotizave `GET https://api.cotizave.com/v1/fx/public/rates`, mercado `reference` (BCV). El endpoint público no requiere API key. Se persiste cada lectura en `ExchangeRate` con tasa, fecha efectiva, fuente y `fetchedAt`.
+- **Actualización:** job de mantenimiento cada 6 h; si la última lectura tiene más de 12 h se consulta de nuevo. Si Cotizave falla, se usa la última tasa conocida y se marca `stale`. El Master puede fijar una tasa manual auditada.
+- **Precios:** `Product.priceCents` sigue en USD. La SPA calcula el equivalente en Bs con la tasa vigente; el backend **no** modifica el precio USD.
+- **Orden en VES:** al crear la orden se guardan `exchangeRate`, `subtotalVesCents`, `shippingVesCents`, `platformFeeVesCents`, `sellerNetVesCents` y `totalVesCents`. El comprador paga esos bolívares exactos y el vendedor recibe el neto en Bs calculado con esa misma tasa. Cambios posteriores de la tasa no alteran la orden.
+- **Orden en USD:** idéntica al modelo anterior; no se aplica conversión.
+- **Depósito en Bs:** al registrar la solicitud se congela la tasa y se guarda `usdEquivalentCents`. La aprobación acredita los Bs netos exactos; el fee se cobra en Bs.
+- **Retiro en Bs:** se paga el monto exacto en Bs desde `VesWallet.withdrawableCents`; no hay reconversión al pagar.
+- **Sin exposición FX:** la plataforma nunca convierte una obligación USD a VES a una tasa distinta de la congelada ni permite retirar Bs contra saldo USD. Comisión, flete y neto se mantienen en la moneda de la orden.
+- **Idempotencia:** asientos VES en `VesLedgerEntry` con `ves-*` y contabilidad de plataforma con `currency=VES`.
 
 ---
 

@@ -18,7 +18,8 @@ import { api, assetUrl, request } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import type { Branch, Carrier, Product } from '../types';
-import { money } from '../lib/format';
+import { money, usdToVesCents, ves, formatRate } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { Alert, Badge, Button, Card, Field, Select, Spinner, Textarea } from '../components/ui';
 import { ProductCard } from '../components/ProductCard';
 
@@ -37,6 +38,9 @@ export default function ProductDetailPage() {
   const [quantity, setQuantity] = useState(1);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [paymentCurrency, setPaymentCurrency] = useState<'USD' | 'VES'>('USD');
+  const [balances, setBalances] = useState<{ usd: number; ves: number }>({ usd: 0, ves: 0 });
+  const { rate } = useRate();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -71,6 +75,8 @@ export default function ProductDetailPage() {
   const selectedCarrier = availableCarriers.find((carrier) => carrier.id === carrierId);
   const shipping = delivery === 'SHIPPING' ? selectedCarrier?.baseFeeCents ?? 0 : 0;
   const total = (product?.priceCents ?? 0) * quantity + shipping;
+  const totalVes = rate ? usdToVesCents(total, rate.rate) : 0;
+  const shippingVes = rate ? usdToVesCents(shipping, rate.rate) : 0;
   const isOwner = Boolean(user && product?.seller?.id === user.id);
   const canBuy =
     user &&
@@ -83,6 +89,21 @@ export default function ProductDetailPage() {
       setCarrierId(availableCarriers[0].id);
     }
   }, [availableCarriers, carrierId]);
+
+  useEffect(() => {
+    if (!user) return;
+    api
+      .get<{ data: { wallet: { availableCents: number }; vesWallet: { availableCents: number } } }>(
+        '/api/v1/wallet',
+      )
+      .then((result) =>
+        setBalances({
+          usd: result.data.wallet?.availableCents ?? 0,
+          ves: result.data.vesWallet?.availableCents ?? 0,
+        }),
+      )
+      .catch(() => undefined);
+  }, [user?.id]);
 
   async function buy() {
     if (!product) return;
@@ -98,6 +119,18 @@ export default function ProductDetailPage() {
       setError('Selecciona una transportadora.');
       return;
     }
+    if (paymentCurrency === 'VES' && !rate) {
+      setError('La tasa BCV no está disponible en este momento. Intenta más tarde.');
+      return;
+    }
+    if (paymentCurrency === 'VES' && rate && balances.ves < totalVes) {
+      setError('Tu saldo en bolívares no cubre el total. Recarga tu wallet en Bs.');
+      return;
+    }
+    if (paymentCurrency === 'USD' && balances.usd < total) {
+      setError('Tu saldo en dólares no cubre el total. Recarga tu wallet.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
@@ -111,9 +144,14 @@ export default function ProductDetailPage() {
           pickupBranchId: branchId,
           carrierId: delivery === 'SHIPPING' ? carrierId : undefined,
           buyerNotes: notes || undefined,
+          paymentCurrency,
         },
       });
-      toast('Compra protegida creada. El dinero está en custodia.');
+      toast(
+        paymentCurrency === 'VES'
+          ? 'Compra creada. La tasa BCV quedó congelada en la orden.'
+          : 'Compra protegida creada. El dinero está en custodia.',
+      );
       navigate(`/app/orders/${result.data.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo crear la orden');
@@ -195,12 +233,18 @@ export default function ProductDetailPage() {
 
           <div className="buy-box">
             <div className="buy-price">
-              <strong>{money(product.priceCents)}</strong>
-              <span>Precio publicado</span>
+              <div>
+                <strong>{money(product.priceCents)}</strong>
+                {rate && <span className="buy-price-ves">≈ {ves(usdToVesCents(product.priceCents, rate.rate))}</span>}
+              </div>
+              <span>
+                {rate ? `BCV ${formatRate(rate.rate)} Bs/USD` : 'Tasa BCV no disponible'}
+              </span>
             </div>
             <div className="buy-trust-row">
               <span><Wallet size={15} /> Pago retenido en escrow</span>
               <span><QrCode size={15} /> Retiro con QR único</span>
+              <span><ShieldCheck size={15} /> Tasa congelada al comprar</span>
             </div>
 
             <div className="delivery-toggle">
@@ -258,6 +302,36 @@ export default function ProductDetailPage() {
                 </Select>
               </Field>
             </div>
+
+            <div className="payment-currency-box">
+              <span className="mini-label">¿Con qué saldo vas a pagar?</span>
+              <div className="payment-currency-toggle">
+                <button
+                  type="button"
+                  className={paymentCurrency === 'USD' ? 'active' : ''}
+                  onClick={() => setPaymentCurrency('USD')}
+                >
+                  <strong>USD</strong>
+                  <small>Saldo: {money(balances.usd)}</small>
+                </button>
+                <button
+                  type="button"
+                  className={paymentCurrency === 'VES' ? 'active' : ''}
+                  onClick={() => setPaymentCurrency('VES')}
+                  disabled={!rate}
+                >
+                  <strong>Bolívares {!rate && '(tasa no disponible)'}</strong>
+                  <small>Saldo: {ves(balances.ves)}</small>
+                </button>
+              </div>
+              {paymentCurrency === 'VES' && rate && (
+                <Alert tone="info">
+                  Pagarás <strong>{ves(totalVes)}</strong> a la tasa BCV de hoy ({formatRate(rate.rate)}).
+                  La tasa queda congelada en la orden; si cambia mañana, tu pago no se recalcula.
+                </Alert>
+              )}
+            </div>
+
             <Field label="Notas para el vendedor (opcional)">
               <Textarea
                 rows={2}
@@ -269,9 +343,20 @@ export default function ProductDetailPage() {
             </Field>
 
             <div className="buy-summary">
-              <div><span>Subtotal</span><span>{money(product.priceCents * quantity)}</span></div>
-              <div><span>Envío</span><span>{money(shipping)}</span></div>
-              <div className="total"><span>Total a custodiar</span><strong>{money(total)}</strong></div>
+              {paymentCurrency === 'VES' && rate ? (
+                <>
+                  <div><span>Subtotal</span><span>{ves(usdToVesCents(product.priceCents * quantity, rate.rate))}</span></div>
+                  <div><span>Envío</span><span>{ves(shippingVes)}</span></div>
+                  <div className="total"><span>Total a custodiar en Bs</span><strong>{ves(totalVes)}</strong></div>
+                  <div className="muted-note"><span>Equivalente USD</span><span>{money(total)}</span></div>
+                </>
+              ) : (
+                <>
+                  <div><span>Subtotal</span><span>{money(product.priceCents * quantity)}</span></div>
+                  <div><span>Envío</span><span>{money(shipping)}</span></div>
+                  <div className="total"><span>Total a custodiar</span><strong>{money(total)}</strong></div>
+                </>
+              )}
             </div>
 
             {error && <Alert tone="danger">{error}</Alert>}
@@ -292,7 +377,8 @@ export default function ProductDetailPage() {
               </div>
             ) : (
               <Button className="btn-block btn-lg" loading={submitting} onClick={buy}>
-                <ShieldCheck size={18} /> Comprar con custodia · {money(total)}
+                <ShieldCheck size={18} /> Comprar con custodia ·{' '}
+                {paymentCurrency === 'VES' ? ves(totalVes) : money(total)}
               </Button>
             )}
             <p className="buy-legal">

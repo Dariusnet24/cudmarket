@@ -17,11 +17,17 @@ import { writeAudit } from '../services/auditService';
 import { notify } from '../services/notificationService';
 import {
   adjustmentCredit,
+  adjustmentVesCredit,
   creditDeposit,
+  creditVesDeposit,
   releaseEscrow,
+  releaseVesEscrow,
   releaseWithdrawalReservation,
+  releaseVesWithdrawalReservation,
   settleWithdrawal,
+  settleVesWithdrawal,
   refundEscrow,
+  refundVesEscrow,
   withSerializableRetry,
 } from '../services/walletService';
 
@@ -42,6 +48,7 @@ router.get(
       ordersByStatus,
       completedAgg,
       liabilities,
+      vesLiabilities,
       platformByType,
       daily,
       recentOrders,
@@ -67,8 +74,16 @@ router.get(
           withdrawableCents: true,
         },
       }),
+      prisma.vesWallet.aggregate({
+        _sum: {
+          availableCents: true,
+          escrowCents: true,
+          pendingCents: true,
+          withdrawableCents: true,
+        },
+      }),
       prisma.platformLedgerEntry.groupBy({
-        by: ['type'],
+        by: ['type', 'currency'],
         _sum: { amountCents: true },
       }),
       prisma.$queryRaw<Array<{ day: Date; orders: number; gmv: number }>>`
@@ -118,8 +133,12 @@ router.get(
           ? {
               finance: {
                 liabilities: liabilities._sum,
+                vesLiabilities: vesLiabilities._sum,
                 platformRevenueByType: Object.fromEntries(
-                  platformByType.map((p) => [p.type, p._sum.amountCents ?? 0]),
+                  platformByType.map((p) => [
+                    `${p.type}:${p.currency}`,
+                    p._sum.amountCents ?? 0,
+                  ]),
                 ),
               },
             }
@@ -170,6 +189,7 @@ router.get(
           createdAt: true,
           lastLoginAt: true,
           wallet: true,
+          vesWallet: true,
           sellerProfile: { select: { id: true, storeName: true, status: true } },
           partnerProfile: { select: { id: true, businessName: true, status: true } },
           _count: { select: { ordersBought: true, ordersSold: true } },
@@ -205,6 +225,7 @@ router.get(
         createdAt: true,
         lastLoginAt: true,
         wallet: true,
+        vesWallet: true,
         sellerProfile: { include: { level: true } },
         partnerProfile: { include: { branches: true } },
         kycVerifications: {
@@ -289,7 +310,8 @@ router.post(
   requirePermission(PERMISSIONS.WALLET_ADJUST),
   validateBody(
     z.object({
-      amountCents: z.number().int().min(100).max(1_000_000_000),
+      amountCents: z.number().int().min(100).max(2_000_000_000),
+      currency: z.enum(['USD', 'VES']).default('USD'),
       reason: z.string().trim().min(10).max(1000),
       withdrawable: z.boolean().default(true),
     }),
@@ -302,14 +324,24 @@ router.post(
     const idempotencyKey =
       req.get('idempotency-key')?.slice(0, 80) ?? `manual-credit:${referenceId}`;
     const balances = await withSerializableRetry(async (tx) => {
-      const result = await adjustmentCredit(tx, {
-        userId: target.id,
-        amountCents: req.body.amountCents,
-        referenceId,
-        idempotencyKey,
-        description: req.body.reason,
-        withdrawable: req.body.withdrawable,
-      });
+      const result =
+        req.body.currency === 'VES'
+          ? await adjustmentVesCredit(tx, {
+              userId: target.id,
+              amountCents: req.body.amountCents,
+              referenceId,
+              idempotencyKey,
+              description: req.body.reason,
+              withdrawable: req.body.withdrawable,
+            })
+          : await adjustmentCredit(tx, {
+              userId: target.id,
+              amountCents: req.body.amountCents,
+              referenceId,
+              idempotencyKey,
+              description: req.body.reason,
+              withdrawable: req.body.withdrawable,
+            });
       await writeAudit(
         {
           actorId: req.user!.id,
@@ -318,6 +350,7 @@ router.post(
           entityType: 'Wallet',
           entityId: target.id,
           after: {
+            currency: req.body.currency,
             amountCents: req.body.amountCents,
             withdrawable: req.body.withdrawable,
             reason: req.body.reason,
@@ -333,7 +366,7 @@ router.post(
     await notify(target.id, {
       type: 'WALLET_CREDIT',
       title: 'Saldo acreditado',
-      body: `Un administrador acreditó $${(req.body.amountCents / 100).toFixed(2)} en tu wallet. Motivo: ${req.body.reason}`,
+      body: `Un administrador acreditó ${req.body.currency === 'VES' ? 'Bs. ' : '$'}${(req.body.amountCents / 100).toFixed(2)} en tu wallet ${req.body.currency}. Motivo: ${req.body.reason}`,
     });
     res.json({ data: balances });
   }),
@@ -677,14 +710,26 @@ router.post(
         },
       });
       if (changed.count !== 1) throw conflict('La orden ya fue procesada');
-      await refundEscrow(tx, {
-        userId: order.buyerId,
-        amountCents: order.totalCents,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        reason: req.body.reason,
-        withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
-      });
+      if (order.paymentCurrency === 'VES' && order.totalVesCents) {
+        await refundVesEscrow(tx, {
+          userId: order.buyerId,
+          amountCents: order.totalVesCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          reason: req.body.reason,
+          withdrawableRestoreCents: order.buyerVesWithdrawableSpentCents,
+          exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : undefined,
+        });
+      } else {
+        await refundEscrow(tx, {
+          userId: order.buyerId,
+          amountCents: order.totalCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          reason: req.body.reason,
+          withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
+        });
+      }
       await restoreProductStock(tx, order.productId, order.quantity);
       await tx.qrToken.updateMany({
         where: { orderId: order.id, usedAt: null, revokedAt: null },
@@ -719,7 +764,12 @@ router.post(
           entityType: 'Order',
           entityId: order.id,
           before: { status: order.status, escrowStatus: order.escrowStatus },
-          after: { status: 'REFUNDED', amountCents: order.totalCents, reason: req.body.reason },
+          after: {
+            currency: order.paymentCurrency,
+            status: 'REFUNDED',
+            amountCents: order.paymentCurrency === 'VES' ? order.totalVesCents : order.totalCents,
+            reason: req.body.reason,
+          },
           req,
         },
         tx,
@@ -743,16 +793,34 @@ router.post(
         data: { status: 'COMPLETED', escrowStatus: 'RELEASED', completedAt: new Date() },
       });
       if (changed.count !== 1) throw conflict('La orden ya fue procesada');
-      await releaseEscrow(tx, {
-        buyerId: order.buyerId,
-        sellerId: order.sellerId,
-        totalCents: order.totalCents,
-        sellerNetCents: order.sellerNetCents,
-        platformFeeCents: order.platformFeeCents,
-        shippingCents: order.shippingCents,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-      });
+      if (
+        order.paymentCurrency === 'VES' &&
+        order.totalVesCents &&
+        order.sellerNetVesCents !== null
+      ) {
+        await releaseVesEscrow(tx, {
+          buyerId: order.buyerId,
+          sellerId: order.sellerId,
+          totalVesCents: order.totalVesCents,
+          sellerNetVesCents: order.sellerNetVesCents,
+          platformFeeVesCents: order.platformFeeVesCents ?? 0,
+          shippingVesCents: order.shippingVesCents ?? 0,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : 0,
+        });
+      } else {
+        await releaseEscrow(tx, {
+          buyerId: order.buyerId,
+          sellerId: order.sellerId,
+          totalCents: order.totalCents,
+          sellerNetCents: order.sellerNetCents,
+          platformFeeCents: order.platformFeeCents,
+          shippingCents: order.shippingCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+        });
+      }
       await tx.sellerProfile.update({
         where: { userId: order.sellerId },
         data: {
@@ -790,7 +858,12 @@ router.post(
           entityType: 'Order',
           entityId: order.id,
           before: { status: order.status, escrowStatus: order.escrowStatus },
-          after: { status: 'COMPLETED', sellerNetCents: order.sellerNetCents, reason: req.body.reason },
+          after: {
+            currency: order.paymentCurrency,
+            status: 'COMPLETED',
+            sellerNetCents: order.paymentCurrency === 'VES' ? order.sellerNetVesCents : order.sellerNetCents,
+            reason: req.body.reason,
+          },
           req,
         },
         tx,
@@ -858,30 +931,60 @@ router.post(
               refundReason: req.body.resolution,
             },
           });
-          await refundEscrow(tx, {
-            userId: order.buyerId,
-            amountCents: order.totalCents,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            reason: 'Resolución de apelación a favor del comprador',
-            withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
-          });
+          if (order.paymentCurrency === 'VES' && order.totalVesCents) {
+            await refundVesEscrow(tx, {
+              userId: order.buyerId,
+              amountCents: order.totalVesCents,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              reason: 'Resolución de apelación a favor del comprador',
+              withdrawableRestoreCents: order.buyerVesWithdrawableSpentCents,
+              exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : undefined,
+            });
+          } else {
+            await refundEscrow(tx, {
+              userId: order.buyerId,
+              amountCents: order.totalCents,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              reason: 'Resolución de apelación a favor del comprador',
+              withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
+            });
+          }
           await restoreProductStock(tx, order.productId, order.quantity);
         } else if (order.escrowStatus === 'HELD' && req.body.outcome === 'SELLER') {
           await tx.order.update({
             where: { id: order.id },
             data: { status: 'COMPLETED', escrowStatus: 'RELEASED', completedAt: new Date() },
           });
-          await releaseEscrow(tx, {
-            buyerId: order.buyerId,
-            sellerId: order.sellerId,
-            totalCents: order.totalCents,
-            sellerNetCents: order.sellerNetCents,
-            platformFeeCents: order.platformFeeCents,
-            shippingCents: order.shippingCents,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-          });
+          if (
+            order.paymentCurrency === 'VES' &&
+            order.totalVesCents &&
+            order.sellerNetVesCents !== null
+          ) {
+            await releaseVesEscrow(tx, {
+              buyerId: order.buyerId,
+              sellerId: order.sellerId,
+              totalVesCents: order.totalVesCents,
+              sellerNetVesCents: order.sellerNetVesCents,
+              platformFeeVesCents: order.platformFeeVesCents ?? 0,
+              shippingVesCents: order.shippingVesCents ?? 0,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : 0,
+            });
+          } else {
+            await releaseEscrow(tx, {
+              buyerId: order.buyerId,
+              sellerId: order.sellerId,
+              totalCents: order.totalCents,
+              sellerNetCents: order.sellerNetCents,
+              platformFeeCents: order.platformFeeCents,
+              shippingCents: order.shippingCents,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+            });
+          }
           await tx.sellerProfile.update({
             where: { userId: order.sellerId },
             data: {
@@ -1015,13 +1118,25 @@ router.post(
       });
       if (changed.count !== 1) throw conflict('El depósito ya fue revisado');
       if (req.body.approve) {
-        await creditDeposit(tx, {
-          userId: deposit.userId,
-          amountCents: deposit.amountCents,
-          feeCents: deposit.feeCents,
-          netCents: deposit.netCents,
-          depositId: deposit.id,
-        });
+        if (deposit.currency === 'VES') {
+          if (!deposit.exchangeRate) throw conflict('El depósito en Bs no tiene tasa congelada');
+          await creditVesDeposit(tx, {
+            userId: deposit.userId,
+            amountCents: deposit.amountCents,
+            feeCents: deposit.feeCents,
+            netCents: deposit.netCents,
+            depositId: deposit.id,
+            exchangeRate: Number(deposit.exchangeRate),
+          });
+        } else {
+          await creditDeposit(tx, {
+            userId: deposit.userId,
+            amountCents: deposit.amountCents,
+            feeCents: deposit.feeCents,
+            netCents: deposit.netCents,
+            depositId: deposit.id,
+          });
+        }
       }
       await writeAudit(
         {
@@ -1047,9 +1162,9 @@ router.post(
       type: 'DEPOSIT_REVIEW',
       title: req.body.approve ? 'Depósito acreditado' : 'Depósito rechazado',
       body: req.body.approve
-        ? `Acreditamos $${(deposit.netCents / 100).toFixed(2)} en tu wallet (fee: $${(deposit.feeCents / 100).toFixed(2)}).`
+        ? `Acreditamos ${deposit.currency === 'VES' ? 'Bs. ' : '$'}${(deposit.netCents / 100).toFixed(2)} en tu wallet ${deposit.currency} (fee: ${deposit.currency === 'VES' ? 'Bs. ' : '$'}${(deposit.feeCents / 100).toFixed(2)}).`
         : `Tu depósito fue rechazado: ${req.body.notes}`,
-      data: { depositId: deposit.id },
+      data: { depositId: deposit.id, currency: deposit.currency },
     });
     res.json({ data: updated });
   }),
@@ -1116,19 +1231,37 @@ router.post(
       });
       if (changed.count !== 1) throw conflict('El retiro ya fue procesado');
       if (req.body.action === 'REJECT') {
-        await releaseWithdrawalReservation(tx, {
-          userId: withdrawal.userId,
-          amountCents: withdrawal.amountCents,
-          withdrawalId: withdrawal.id,
-          reason: req.body.notes,
-        });
+        if (withdrawal.currency === 'VES') {
+          await releaseVesWithdrawalReservation(tx, {
+            userId: withdrawal.userId,
+            amountCents: withdrawal.amountCents,
+            withdrawalId: withdrawal.id,
+            reason: req.body.notes,
+          });
+        } else {
+          await releaseWithdrawalReservation(tx, {
+            userId: withdrawal.userId,
+            amountCents: withdrawal.amountCents,
+            withdrawalId: withdrawal.id,
+            reason: req.body.notes,
+          });
+        }
       }
       if (req.body.action === 'PAID') {
-        await settleWithdrawal(tx, {
-          userId: withdrawal.userId,
-          amountCents: withdrawal.amountCents,
-          withdrawalId: withdrawal.id,
-        });
+        if (withdrawal.currency === 'VES') {
+          await settleVesWithdrawal(tx, {
+            userId: withdrawal.userId,
+            amountCents: withdrawal.amountCents,
+            withdrawalId: withdrawal.id,
+            exchangeRate: withdrawal.exchangeRate ? Number(withdrawal.exchangeRate) : undefined,
+          });
+        } else {
+          await settleWithdrawal(tx, {
+            userId: withdrawal.userId,
+            amountCents: withdrawal.amountCents,
+            withdrawalId: withdrawal.id,
+          });
+        }
       }
       await writeAudit(
         {
@@ -1160,9 +1293,9 @@ router.post(
             : 'Retiro rechazado',
       body:
         req.body.action === 'PAID'
-          ? `Transferimos $${(withdrawal.netCents / 100).toFixed(2)} a tu cuenta terminada en ${withdrawal.accountNumberLast4}.`
+          ? `Transferimos ${withdrawal.currency === 'VES' ? 'Bs. ' : '$'}${(withdrawal.netCents / 100).toFixed(2)} a tu cuenta terminada en ${withdrawal.accountNumberLast4}.`
           : req.body.notes,
-      data: { withdrawalId: withdrawal.id },
+      data: { withdrawalId: withdrawal.id, currency: withdrawal.currency },
     });
     res.json({ data: updated });
   }),

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import {
   asyncHandler,
@@ -14,6 +15,7 @@ import { authenticate, requireKyc } from '../middleware/auth';
 import { financialLimiter, sensitiveLimiter } from '../middleware/rateLimit';
 import {
   calculateOrderAmounts,
+  calculateOrderAmountsVes,
   recalculateSellerLevel,
 } from '../services/feeService';
 import { getNumericSetting } from '../services/settingsService';
@@ -22,12 +24,16 @@ import {
   holdEscrow,
   refundEscrow,
   releaseEscrow,
+  holdVesEscrow,
+  refundVesEscrow,
+  releaseVesEscrow,
 } from '../services/walletService';
 import { writeAudit } from '../services/auditService';
 import { notify } from '../services/notificationService';
 import { assertTransition } from '../services/orderStateMachine';
 import { issueQr } from '../services/qrService';
 import { markSoldIfEmpty, restoreProductStock } from '../services/inventoryService';
+import { getCurrentRate } from '../services/exchangeRateService';
 
 const router = Router();
 router.use(authenticate);
@@ -91,6 +97,7 @@ router.post(
       pickupBranchId: z.string().uuid(),
       carrierId: z.string().uuid().optional(),
       buyerNotes: z.string().trim().max(1000).optional(),
+      paymentCurrency: z.enum(['USD', 'VES']).default('USD'),
     }),
   ),
   asyncHandler(async (req, res) => {
@@ -153,6 +160,14 @@ router.post(
       shippingCents,
       commissionBps,
     );
+    const paymentCurrency = req.body.paymentCurrency;
+    const rateSnapshot = paymentCurrency === 'VES' ? await getCurrentRate() : null;
+    const vesAmounts = rateSnapshot
+      ? calculateOrderAmountsVes(amounts, rateSnapshot.rate)
+      : null;
+    if (vesAmounts && vesAmounts.totalVesCents > 2_000_000_000) {
+      throw unprocessable('El monto en bolívares excede el máximo operativo permitido');
+    }
 
     const order = await withSerializableRetry(async (tx) => {
       if (idempotencyKey) {
@@ -181,6 +196,19 @@ router.post(
           sellerNetCents: amounts.sellerNetCents,
           totalCents: amounts.totalCents,
           commissionBps,
+          paymentCurrency,
+          exchangeRate: rateSnapshot
+            ? new Prisma.Decimal(rateSnapshot.rate.toFixed(4))
+            : null,
+          ...(vesAmounts
+            ? {
+                totalVesCents: vesAmounts.totalVesCents,
+                subtotalVesCents: vesAmounts.subtotalVesCents,
+                shippingVesCents: vesAmounts.shippingVesCents,
+                platformFeeVesCents: vesAmounts.platformFeeVesCents,
+                sellerNetVesCents: vesAmounts.sellerNetVesCents,
+              }
+            : {}),
           status: 'PENDING_PAYMENT',
           escrowStatus: 'NONE',
           deliveryMethod: req.body.deliveryMethod,
@@ -191,18 +219,29 @@ router.post(
           productImageUrl: product.images[0]?.url,
         },
       });
-      const hold = await holdEscrow(tx, {
-        userId: req.user!.id,
-        amountCents: amounts.totalCents,
-        orderId: created.id,
-        orderNumber: created.orderNumber,
-      });
+      const hold =
+        paymentCurrency === 'VES' && rateSnapshot && vesAmounts
+          ? await holdVesEscrow(tx, {
+              userId: req.user!.id,
+              amountCents: vesAmounts.totalVesCents,
+              orderId: created.id,
+              orderNumber: created.orderNumber,
+              exchangeRate: rateSnapshot.rate,
+            })
+          : await holdEscrow(tx, {
+              userId: req.user!.id,
+              amountCents: amounts.totalCents,
+              orderId: created.id,
+              orderNumber: created.orderNumber,
+            });
       await tx.order.update({
         where: { id: created.id },
         data: {
           status: 'ESCROW_HELD',
           escrowStatus: 'HELD',
-          buyerWithdrawableSpentCents: hold.withdrawableSpentCents,
+          ...(paymentCurrency === 'VES'
+            ? { buyerVesWithdrawableSpentCents: hold.withdrawableSpentCents }
+            : { buyerWithdrawableSpentCents: hold.withdrawableSpentCents }),
           escrowHeldAt: new Date(),
         },
       });
@@ -354,14 +393,26 @@ router.post(
         },
       });
       if (changed.count !== 1) throw conflict('La orden cambió de estado. Recarga e intenta de nuevo.');
-      await refundEscrow(tx, {
-        userId: order.buyerId,
-        amountCents: order.totalCents,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        reason: req.body.reason,
-        withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
-      });
+      if (order.paymentCurrency === 'VES' && order.totalVesCents) {
+        await refundVesEscrow(tx, {
+          userId: order.buyerId,
+          amountCents: order.totalVesCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          reason: req.body.reason,
+          withdrawableRestoreCents: order.buyerVesWithdrawableSpentCents,
+          exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : undefined,
+        });
+      } else {
+        await refundEscrow(tx, {
+          userId: order.buyerId,
+          amountCents: order.totalCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          reason: req.body.reason,
+          withdrawableRestoreCents: order.buyerWithdrawableSpentCents,
+        });
+      }
       await restoreProductStock(tx, order.productId, order.quantity);
       await tx.qrToken.updateMany({
         where: { orderId: order.id, usedAt: null, revokedAt: null },

@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Banknote, CheckCircle2, FileText, Wallet, XCircle } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
-import { date, money, statusLabel } from '../../lib/format';
+import { date, money, moneyIn, ves, statusLabel, formatRate } from '../../lib/format';
 import { openProtectedFile } from '../../lib/files';
 import { Badge, Button, Card, EmptyState, Field, Modal, Spinner, Tabs, Textarea } from '../../components/ui';
 
 interface Deposit {
   id: string;
+  currency: 'USD' | 'VES';
+  exchangeRate?: string | number | null;
+  usdEquivalentCents?: number | null;
   amountCents: number;
   feeCents: number;
   netCents: number;
@@ -25,6 +28,7 @@ interface Deposit {
 
 interface Withdrawal {
   id: string;
+  currency: 'USD' | 'VES';
   amountCents: number;
   netCents: number;
   status: string;
@@ -87,7 +91,7 @@ export function AdminDepositsPage() {
           {items.map((deposit) => (
             <Card key={deposit.id} className="finance-row">
               <div className="finance-main">
-                <div className="order-title-row"><strong>{deposit.user.fullName}</strong><Badge tone="warn">{statusLabel(deposit.status)}</Badge></div>
+                <div className="order-title-row"><strong>{deposit.user.fullName}</strong><Badge tone={deposit.currency === 'VES' ? 'gold' : 'info'}>{deposit.currency}</Badge><Badge tone="warn">{statusLabel(deposit.status)}</Badge></div>
                 <small>{deposit.user.email} · {date(deposit.createdAt, true)}</small>
                 <div className="finance-meta">
                   <span>Ref: {deposit.bankReference}</span>
@@ -96,8 +100,8 @@ export function AdminDepositsPage() {
                 </div>
               </div>
               <div className="finance-amount">
-                <strong>{money(deposit.amountCents)}</strong>
-                <span>Fee {money(deposit.feeCents)} · Neto {money(deposit.netCents)}</span>
+                <strong>{moneyIn(deposit.currency, deposit.amountCents)}</strong>
+                <span>Fee {moneyIn(deposit.currency, deposit.feeCents)} · Neto {moneyIn(deposit.currency, deposit.netCents)}</span>
               </div>
               <div className="row-actions">
                 {deposit.proofUrl && <Button variant="secondary" size="sm" onClick={() => openProtectedFile(deposit.proofUrl!)}><FileText size={14} /> Comprobante</Button>}
@@ -112,9 +116,15 @@ export function AdminDepositsPage() {
           <div className="form-stack">
             <div className="finance-modal-summary">
               <div><span>Usuario</span><strong>{selected.user.fullName}</strong></div>
-              <div><span>Monto enviado</span><strong>{money(selected.amountCents)}</strong></div>
-              <div><span>Fee ({(selected.feeBps / 100).toFixed(2)}%)</span><strong>{money(selected.feeCents)}</strong></div>
-              <div><span>Neto a acreditar</span><strong>{money(selected.netCents)}</strong></div>
+              <div><span>Monto enviado</span><strong>{moneyIn(selected.currency, selected.amountCents)}</strong></div>
+              <div><span>Fee ({(selected.feeBps / 100).toFixed(2)}%)</span><strong>{moneyIn(selected.currency, selected.feeCents)}</strong></div>
+              <div><span>Neto a acreditar</span><strong>{moneyIn(selected.currency, selected.netCents)}</strong></div>
+              {selected.currency === 'VES' && selected.exchangeRate && (
+                <div><span>Tasa congelada</span><strong>Bs. {formatRate(Number(selected.exchangeRate))} / USD</strong></div>
+              )}
+              {selected.currency === 'VES' && selected.usdEquivalentCents !== undefined && (
+                <div><span>Equivalente USD</span><strong>{money(selected.usdEquivalentCents)}</strong></div>
+              )}
               <div><span>Referencia</span><strong>{selected.bankReference}</strong></div>
               <div><span>Remitente</span><strong>{selected.senderName} · {selected.senderBank} ••••{selected.senderAccountLast4}</strong></div>
             </div>
@@ -199,7 +209,7 @@ export function AdminWithdrawalsPage() {
         {items.map((withdrawal) => (
           <Card key={withdrawal.id} className="finance-row">
             <div className="finance-main">
-              <div className="order-title-row"><strong>{withdrawal.user.fullName}</strong><Badge tone={withdrawal.status === 'PAID' ? 'success' : withdrawal.status === 'REJECTED' ? 'danger' : 'warn'}>{statusLabel(withdrawal.status)}</Badge></div>
+              <div className="order-title-row"><strong>{withdrawal.user.fullName}</strong><Badge tone={withdrawal.currency === 'VES' ? 'gold' : 'info'}>{withdrawal.currency}</Badge><Badge tone={withdrawal.status === 'PAID' ? 'success' : withdrawal.status === 'REJECTED' ? 'danger' : 'warn'}>{statusLabel(withdrawal.status)}</Badge></div>
               <small>{withdrawal.user.email} · {date(withdrawal.createdAt, true)}</small>
               <div className="finance-meta">
                 <span>{withdrawal.bankName} · {withdrawal.accountHolder}</span>
@@ -207,7 +217,7 @@ export function AdminWithdrawalsPage() {
                 {withdrawal.documentId && <span>Doc: {withdrawal.documentId}</span>}
               </div>
             </div>
-            <div className="finance-amount"><strong>{money(withdrawal.netCents)}</strong><span>KYC: {withdrawal.user.kycStatus}</span></div>
+            <div className="finance-amount"><strong>{moneyIn(withdrawal.currency, withdrawal.netCents)}</strong><span>{withdrawal.currency} · KYC: {withdrawal.user.kycStatus}</span></div>
             <div className="row-actions">
               {['PENDING', 'APPROVED'].includes(withdrawal.status) && (
                 <Button size="sm" onClick={() => { setSelected(withdrawal); setAction('PAID'); }}>Procesar</Button>
@@ -221,7 +231,7 @@ export function AdminWithdrawalsPage() {
           <div className="form-stack">
             <div className="finance-modal-summary">
               <div><span>Usuario</span><strong>{selected.user.fullName}</strong></div>
-              <div><span>Monto</span><strong>{money(selected.netCents)}</strong></div>
+              <div><span>Monto</span><strong>{moneyIn(selected.currency, selected.netCents)}</strong></div>
               <div><span>Banco</span><strong>{selected.bankName}</strong></div>
               <div><span>Cuenta</span><strong>••••{selected.accountNumberLast4} · {selected.accountHolder}</strong></div>
             </div>

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
-import { money, PERMISSION_LABELS, statusLabel } from '../../lib/format';
+import { money, ves, formatRate, date, PERMISSION_LABELS, statusLabel } from '../../lib/format';
 import { Alert, Badge, Button, Card, Field, Input, Modal, Select, Spinner, Tabs, Textarea } from '../../components/ui';
 
 interface Settings {
@@ -39,13 +39,13 @@ interface FeeTier {
 
 interface Bank {
   id: string;
+  currency: 'USD' | 'VES';
   bankName: string;
   accountHolder: string;
   accountNumber: string;
   accountNumberLast4: string;
   accountType: string;
   rif?: string;
-  currency: string;
   instructions?: string;
   isActive: boolean;
 }
@@ -88,7 +88,7 @@ export default function AdminSettingsPage() {
   const [tierModal, setTierModal] = useState(false);
   const [tierForm, setTierForm] = useState({ label: '', min: '', max: '', fee: '0.30' });
   const [bankModal, setBankModal] = useState(false);
-  const [bankForm, setBankForm] = useState({ bankName: '', accountHolder: '', accountNumber: '', accountType: 'CORRIENTE', rif: '', instructions: '' });
+  const [bankForm, setBankForm] = useState({ currency: 'USD', bankName: '', accountHolder: '', accountNumber: '', accountType: 'CORRIENTE', rif: '', instructions: '' });
   const [levelModal, setLevelModal] = useState(false);
   const [levelForm, setLevelForm] = useState({ name: '', badge: '', color: '#C9A227', minVolume: '', minRating: '', minOrders: '', commission: '', benefits: '', sortOrder: '1' });
   const [adminModal, setAdminModal] = useState(false);
@@ -96,16 +96,21 @@ export default function AdminSettingsPage() {
   const [editAdmin, setEditAdmin] = useState<SubAdmin | null>(null);
   const [editPermissions, setEditPermissions] = useState<string[]>([]);
   const [tempPassword, setTempPassword] = useState('');
+  const [rateData, setRateData] = useState<{ current: any; history: any[] } | null>(null);
+  const [rateModal, setRateModal] = useState(false);
+  const [rateForm, setRateForm] = useState({ rate: '', effectiveDate: new Date().toISOString().slice(0, 10), reason: '' });
+  const [rateBusy, setRateBusy] = useState(false);
 
   async function load() {
     try {
-      const [settingsResult, tierResult, bankResult, levelResult, adminResult, permissionResult] = await Promise.all([
+      const [settingsResult, tierResult, bankResult, levelResult, adminResult, permissionResult, rateResult] = await Promise.all([
         api.get<{ data: Settings }>('/api/v1/admin/config/settings'),
         api.get<{ data: FeeTier[] }>('/api/v1/admin/config/fee-tiers'),
         api.get<{ data: Bank[] }>('/api/v1/admin/config/bank-accounts'),
         api.get<{ data: Level[] }>('/api/v1/admin/config/seller-levels'),
         api.get<{ data: SubAdmin[] }>('/api/v1/admin/config/subadmins'),
         api.get<{ data: Array<{ permission: string; label: string }> }>('/api/v1/admin/config/permissions'),
+        api.get<{ data: { current: any; history: any[] } }>('/api/v1/admin/config/exchange-rate'),
       ]);
       setSettings(settingsResult.data);
       setTiers(tierResult.data);
@@ -113,6 +118,7 @@ export default function AdminSettingsPage() {
       setLevels(levelResult.data);
       setAdmins(adminResult.data);
       setPermissions(permissionResult.data);
+      setRateData(rateResult.data);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'No se pudo cargar configuración', 'error');
     } finally {
@@ -136,6 +142,38 @@ export default function AdminSettingsPage() {
       toast(error instanceof Error ? error.message : 'No se pudo guardar', 'error');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function exchangeRateRefresh() {
+    setRateBusy(true);
+    try {
+      const result = await api.post<{ data: any }>('/api/v1/admin/config/exchange-rate/refresh');
+      await load();
+      toast(`Tasa actualizada: Bs. ${formatRate(result.data.rate)} / USD`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'No se pudo actualizar la tasa', 'error');
+    } finally {
+      setRateBusy(false);
+    }
+  }
+
+  async function saveManualRate(event: React.FormEvent) {
+    event.preventDefault();
+    setRateBusy(true);
+    try {
+      await api.post('/api/v1/admin/config/exchange-rate/manual', {
+        rate: Number(rateForm.rate),
+        effectiveDate: rateForm.effectiveDate,
+        reason: rateForm.reason,
+      });
+      toast('Tasa manual registrada con auditoría');
+      setRateModal(false);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'No se pudo guardar la tasa', 'error');
+    } finally {
+      setRateBusy(false);
     }
   }
 
@@ -168,10 +206,10 @@ export default function AdminSettingsPage() {
     event.preventDefault();
     setBusy(true);
     try {
-      await api.post('/api/v1/admin/config/bank-accounts', { ...bankForm, currency: 'USD' });
+      await api.post('/api/v1/admin/config/bank-accounts', bankForm);
       toast('Cuenta oficial creada');
       setBankModal(false);
-      setBankForm({ bankName: '', accountHolder: '', accountNumber: '', accountType: 'CORRIENTE', rif: '', instructions: '' });
+      setBankForm({ currency: 'USD', bankName: '', accountHolder: '', accountNumber: '', accountType: 'CORRIENTE', rif: '', instructions: '' });
       await load();
     } catch (error) {
       toast(error instanceof Error ? error.message : 'No se pudo crear', 'error');
@@ -269,6 +307,7 @@ export default function AdminSettingsPage() {
           onChange={setTab}
           items={[
             { value: 'general', label: 'General' },
+            { value: 'rate', label: 'Tasa BCV' },
             { value: 'fees', label: 'Fees', count: tiers.length },
             { value: 'banks', label: 'Bancos', count: banks.filter((bank) => bank.isActive).length },
             { value: 'levels', label: 'Niveles', count: levels.length },
@@ -314,6 +353,47 @@ export default function AdminSettingsPage() {
             </Field>
             <Button type="submit" loading={busy}><Save size={16} /> Guardar configuración</Button>
           </form>
+        </Card>
+      )}
+
+      {tab === 'rate' && (
+        <Card>
+          <div className="card-head">
+            <h2><Percent size={19} /> Tasa oficial BCV (Cotizave)</h2>
+            <div className="button-row">
+              <Button variant="secondary" loading={rateBusy} onClick={exchangeRateRefresh}>Actualizar ahora</Button>
+              <Button onClick={() => { setRateForm((prev) => ({ ...prev, rate: String(rateData?.current?.rate ?? '') })); setRateModal(true); }}>Fijar manual</Button>
+            </div>
+          </div>
+          {rateData?.current ? (
+            <>
+              <div className="rate-admin-hero">
+                <div><span>Tasa actual</span><strong>Bs. {formatRate(rateData.current.rate)}</strong><small>por 1 USD · {rateData.current.source}</small></div>
+                <div><span>Fecha efectiva</span><strong>{rateData.current.effectiveDate}</strong><small>{rateData.current.stale ? 'Última tasa conocida' : 'Actualizada'}</small></div>
+                <div><span>Fuente</span><strong>Cotizave · BCV</strong><small>{date(rateData.current.fetchedAt, true)}</small></div>
+              </div>
+              <Alert tone="info">
+                La tasa se consulta automáticamente cada pocas horas y se guarda un histórico. Cada orden o depósito en Bs congela la tasa del momento; los cambios posteriores no alteran operaciones existentes.
+              </Alert>
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead><tr><th>Fecha efectiva</th><th>Tasa</th><th>Fuente</th><th>Consultada</th></tr></thead>
+                  <tbody>
+                    {rateData.history.map((row: any) => (
+                      <tr key={row.id ?? `${row.fetchedAt}-${row.rate}`}>
+                        <td>{row.effectiveDate}</td>
+                        <td>Bs. {formatRate(row.rate)}</td>
+                        <td><Badge tone={row.isManual ? 'warn' : 'info'}>{row.source}</Badge></td>
+                        <td>{date(row.fetchedAt, true)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <Alert tone="warn">No hay tasa BCV disponible. Usa “Actualizar ahora” o fija una tasa manual.</Alert>
+          )}
         </Card>
       )}
 
@@ -420,6 +500,12 @@ export default function AdminSettingsPage() {
 
       <Modal open={bankModal} onClose={() => setBankModal(false)} title="Nueva cuenta oficial" size="md">
         <form onSubmit={createBank} className="form-stack">
+          <Field label="Moneda de la cuenta" required>
+            <Select value={bankForm.currency} onChange={(event) => setBankForm({ ...bankForm, currency: event.target.value })}>
+              <option value="USD">USD — dólares</option>
+              <option value="VES">VES — bolívares</option>
+            </Select>
+          </Field>
           <div className="field-grid">
             <Field label="Banco" required><Input value={bankForm.bankName} onChange={(event) => setBankForm({ ...bankForm, bankName: event.target.value })} required /></Field>
             <Field label="Tipo" required>
@@ -436,6 +522,24 @@ export default function AdminSettingsPage() {
             <Field label="Instrucciones"><Input value={bankForm.instructions} onChange={(event) => setBankForm({ ...bankForm, instructions: event.target.value })} /></Field>
           </div>
           <Button type="submit" loading={busy}>Crear cuenta</Button>
+        </form>
+      </Modal>
+
+      <Modal open={rateModal} onClose={() => setRateModal(false)} title="Fijar tasa BCV manual" size="md">
+        <form onSubmit={saveManualRate} className="form-stack">
+          <Alert tone="warn">
+            Usa esta opción solo para corregir una incidencia del proveedor. Queda auditada y afecta nuevas operaciones, no las ya congeladas.
+          </Alert>
+          <Field label="Bolívares por 1 USD" required>
+            <Input type="number" step="0.0001" min="0.0001" value={rateForm.rate} onChange={(event) => setRateForm({ ...rateForm, rate: event.target.value })} required />
+          </Field>
+          <Field label="Fecha efectiva" required>
+            <Input type="date" value={rateForm.effectiveDate} onChange={(event) => setRateForm({ ...rateForm, effectiveDate: event.target.value })} required />
+          </Field>
+          <Field label="Motivo" required>
+            <Textarea rows={3} value={rateForm.reason} onChange={(event) => setRateForm({ ...rateForm, reason: event.target.value })} required />
+          </Field>
+          <Button type="submit" loading={rateBusy} disabled={rateForm.reason.trim().length < 10}>Guardar tasa manual</Button>
         </form>
       </Modal>
 

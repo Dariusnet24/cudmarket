@@ -20,7 +20,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import type { Branch, Order } from '../types';
-import { date, money, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../lib/format';
+import { date, money, ves, formatRate, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../lib/format';
 import {
   Alert,
   Badge,
@@ -132,6 +132,11 @@ export default function OrderDetailPage() {
   const canShowBuyerQr = isBuyer;
   const canShowSellerQr = isSeller && ['ESCROW_HELD', 'AWAITING_DROPOFF'].includes(order.status);
 
+  const isVes = order.paymentCurrency === 'VES';
+  const totalLabel = isVes ? ves(order.totalVesCents) : money(order.totalCents);
+  const feeLabel = isVes ? ves(order.platformFeeVesCents) : money(order.platformFeeCents);
+  const sellerNetLabel = isVes ? ves(order.sellerNetVesCents) : money(order.sellerNetCents);
+
   return (
     <div className="order-detail-page">
       <button className="back-link" onClick={() => navigate(-1)} type="button">
@@ -147,7 +152,7 @@ export default function OrderDetailPage() {
         </div>
         <div className="order-head-right">
           <Badge tone={ORDER_STATUS_TONE[order.status] as never ?? 'info'}>{ORDER_STATUS_LABELS[order.status] ?? order.status}</Badge>
-          <strong>{money(order.totalCents)}</strong>
+          <strong>{totalLabel}</strong>
         </div>
       </div>
 
@@ -157,25 +162,31 @@ export default function OrderDetailPage() {
             <div className="escrow-status-top">
               <span className="escrow-icon"><ShieldCheck size={22} /></span>
               <div>
-                <h2>Protección de custodia</h2>
+                <h2>Protección de custodia {isVes ? 'en bolívares' : 'en dólares'}</h2>
                 <p>
                   {order.escrowStatus === 'HELD'
-                    ? `El pago de ${money(order.totalCents)} está retenido y será liberado al vendedor cuando retires el producto.`
+                    ? `El pago de ${totalLabel} está retenido y será liberado al vendedor cuando retires el producto.`
                     : order.escrowStatus === 'RELEASED'
                       ? 'Los fondos fueron liberados al vendedor al completarse la entrega.'
                       : order.escrowStatus === 'REFUNDED'
                         ? 'Los fondos fueron reembolsados al comprador.'
                         : 'Aún no hay fondos en custodia para esta orden.'}
                 </p>
+                {isVes && order.exchangeRate && (
+                  <p className="rate-frozen">
+                    Tasa BCV congelada: <strong>Bs. {formatRate(Number(order.exchangeRate))} / USD</strong> · el monto en Bs no cambia aunque la tasa oficial varíe.
+                  </p>
+                )}
               </div>
               <Badge tone={order.escrowStatus === 'HELD' ? 'info' : order.escrowStatus === 'RELEASED' ? 'success' : 'neutral'}>
                 {order.escrowStatus}
               </Badge>
             </div>
             <div className="escrow-metrics">
-              <div><span>Total custodiado</span><strong>{money(order.totalCents)}</strong></div>
-              <div><span>Comisión plataforma</span><strong>{money(order.platformFeeCents)}</strong></div>
-              <div><span>Neto vendedor</span><strong>{money(order.sellerNetCents)}</strong></div>
+              <div><span>Total custodiado</span><strong>{totalLabel}</strong></div>
+              <div><span>Comisión plataforma</span><strong>{feeLabel}</strong></div>
+              <div><span>Neto vendedor</span><strong>{sellerNetLabel}</strong></div>
+              {isVes && <div><span>Equivalente USD</span><strong>{money(order.totalCents)}</strong></div>}
             </div>
           </Card>
 
@@ -294,10 +305,23 @@ export default function OrderDetailPage() {
           <Card className="order-info-card">
             <h2>Resumen de pago</h2>
             <div className="summary-lines">
-              <div><span>Subtotal</span><span>{money(order.subtotalCents)}</span></div>
-              <div><span>Envío</span><span>{money(order.shippingCents)}</span></div>
-              <div><span>Comisión vendedor</span><span>{money(order.platformFeeCents)}</span></div>
-              <div className="total"><span>Total</span><strong>{money(order.totalCents)}</strong></div>
+              {isVes ? (
+                <>
+                  <div><span>Subtotal</span><span>{ves(order.subtotalVesCents)}</span></div>
+                  <div><span>Envío</span><span>{ves(order.shippingVesCents)}</span></div>
+                  <div><span>Comisión vendedor</span><span>{ves(order.platformFeeVesCents)}</span></div>
+                  <div className="total"><span>Total</span><strong>{ves(order.totalVesCents)}</strong></div>
+                  <div><span>Equivalente USD</span><span>{money(order.totalCents)}</span></div>
+                  <div><span>Tasa congelada</span><span>Bs. {formatRate(Number(order.exchangeRate))} / USD</span></div>
+                </>
+              ) : (
+                <>
+                  <div><span>Subtotal</span><span>{money(order.subtotalCents)}</span></div>
+                  <div><span>Envío</span><span>{money(order.shippingCents)}</span></div>
+                  <div><span>Comisión vendedor</span><span>{money(order.platformFeeCents)}</span></div>
+                  <div className="total"><span>Total</span><strong>{money(order.totalCents)}</strong></div>
+                </>
+              )}
             </div>
           </Card>
         </aside>

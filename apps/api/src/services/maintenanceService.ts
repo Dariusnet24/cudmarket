@@ -1,10 +1,11 @@
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { getNumericSetting } from './settingsService';
-import { refundEscrow, withSerializableRetry } from './walletService';
+import { refundEscrow, refundVesEscrow, withSerializableRetry } from './walletService';
 import { restoreProductStock } from './inventoryService';
 import { notify } from './notificationService';
 import { writeAudit } from './auditService';
+import { getCurrentRate } from './exchangeRateService';
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
@@ -34,7 +35,11 @@ export async function autoCancelStaleOrders(): Promise<number> {
         productId: true,
         quantity: true,
         totalCents: true,
+        paymentCurrency: true,
+        totalVesCents: true,
+        exchangeRate: true,
         buyerWithdrawableSpentCents: true,
+        buyerVesWithdrawableSpentCents: true,
         status: true,
       },
       take: 50,
@@ -126,6 +131,14 @@ export function startMaintenanceJobs() {
   timer = setInterval(() => {
     void autoCancelStaleOrders();
   }, 10 * 60_000);
+  setTimeout(() => {
+    void getCurrentRate().catch((error) => logger.warn({ err: error }, 'No se pudo cargar tasa BCV inicial'));
+  }, 8_000).unref();
+  setInterval(() => {
+    void getCurrentRate().catch((error) =>
+      logger.warn({ err: error }, 'No se pudo actualizar tasa BCV'),
+    );
+  }, 6 * 3600_000).unref();
   timer.unref();
   setTimeout(() => void autoCancelStaleOrders(), 45_000).unref();
   logger.info('Jobs de mantenimiento iniciados (autocancelación de órdenes)');

@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
+import { formatRate } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { initials } from '../lib/format';
 import { Button } from './ui';
 
@@ -31,6 +33,7 @@ export function PublicLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
   const { user } = useAuth();
+  const { rate } = useRate();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -64,6 +67,11 @@ export function PublicLayout() {
             />
           </form>
           <div className="header-actions">
+            {rate && (
+              <span className="bcv-chip" title={`Tasa BCV del ${rate.effectiveDate}`}>
+                <span>BCV</span> Bs. {formatRate(rate.rate)}
+              </span>
+            )}
             {user ? (
               <Link to="/app" className="btn btn-primary btn-sm">
                 <ShoppingBag size={16} /> Mi panel
@@ -133,7 +141,7 @@ export function PublicLayout() {
         </div>
         <div className="container footer-bottom">
           <span>© {new Date().getFullYear()} CUDMarket. Todos los derechos reservados.</span>
-          <span>Hecho para Venezuela · Operaciones en USD</span>
+          <span>Hecho para Venezuela · Operaciones en USD y VES</span>
         </div>
       </footer>
     </div>
@@ -142,6 +150,7 @@ export function PublicLayout() {
 
 export function AppLayout() {
   const { user, logout } = useAuth();
+  const { rate } = useRate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [notifications, setNotifications] = useState(0);
@@ -283,6 +292,11 @@ export function AppLayout() {
             <Link to="/marketplace">Buscar en CUDMarket…</Link>
           </div>
           <div className="topbar-actions">
+            {rate && (
+              <span className="bcv-chip app-rate" title={`BCV ${rate.effectiveDate}`}>
+                <span>BCV</span> Bs. {formatRate(rate.rate)}
+              </span>
+            )}
             <Link to="/app/notifications" className="icon-btn notification-btn" aria-label="Notificaciones">
               <Bell size={20} />
               {notifications > 0 && <span className="notif-dot">{notifications > 9 ? '9+' : notifications}</span>}

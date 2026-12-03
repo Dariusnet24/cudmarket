@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Package, Search, ShieldCheck 
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
 import type { Order } from '../../types';
-import { date, money, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../../lib/format';
+import { date, money, ves, formatRate, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../../lib/format';
 import { Alert, Badge, Button, Card, Field, Input, Modal, Spinner, Textarea } from '../../components/ui';
 
 interface AdminOrder extends Order {
@@ -66,7 +66,7 @@ export function AdminOrdersPage() {
                   <span>{order.deliveryMethod === 'SHIPPING' ? 'Envío' : 'Retiro'}</span>
                 </div>
               </div>
-              <div className="order-total"><strong>{money(order.totalCents)}</strong><ArrowRight size={16} /></div>
+              <div className="order-total"><strong>{order.paymentCurrency === 'VES' ? ves(order.totalVesCents) : money(order.totalCents)}</strong><ArrowRight size={16} /></div>
             </Link>
           ))}
           {orders.length === 0 && <p className="muted">Sin órdenes con esos filtros.</p>}
@@ -125,7 +125,7 @@ export function AdminOrderDetailPage() {
       <button className="back-link" type="button" onClick={() => navigate(-1)}><ArrowLeft size={16} /> Volver</button>
       <div className="order-detail-head">
         <div><span className="eyebrow">{order.orderNumber}</span><h1>{order.productTitle}</h1><p>{date(order.createdAt, true)}</p></div>
-        <div className="order-head-right"><Badge tone={ORDER_STATUS_TONE[order.status] as never ?? 'info'}>{ORDER_STATUS_LABELS[order.status]}</Badge><strong>{money(order.totalCents)}</strong></div>
+        <div className="order-head-right"><Badge tone={ORDER_STATUS_TONE[order.status] as never ?? 'info'}>{ORDER_STATUS_LABELS[order.status]}</Badge><strong>{order.paymentCurrency === 'VES' ? ves(order.totalVesCents) : money(order.totalCents)}</strong></div>
       </div>
       <div className="order-detail-grid">
         <div className="order-detail-main">
@@ -143,11 +143,25 @@ export function AdminOrderDetailPage() {
           <Card>
             <h2>Desglose financiero</h2>
             <div className="summary-lines">
-              <div><span>Subtotal</span><span>{money(order.subtotalCents)}</span></div>
-              <div><span>Envío</span><span>{money(order.shippingCents)}</span></div>
-              <div><span>Comisión ({(order.commissionBps / 100).toFixed(2)}%)</span><span>{money(order.platformFeeCents)}</span></div>
-              <div><span>Neto vendedor</span><span>{money(order.sellerNetCents)}</span></div>
-              <div className="total"><span>Total custodiado</span><strong>{money(order.totalCents)}</strong></div>
+              {order.paymentCurrency === 'VES' ? (
+                <>
+                  <div><span>Subtotal</span><span>{ves(order.subtotalVesCents)}</span></div>
+                  <div><span>Envío</span><span>{ves(order.shippingVesCents)}</span></div>
+                  <div><span>Comisión ({(order.commissionBps / 100).toFixed(2)}%)</span><span>{ves(order.platformFeeVesCents)}</span></div>
+                  <div><span>Neto vendedor</span><span>{ves(order.sellerNetVesCents)}</span></div>
+                  <div className="total"><span>Total custodiado en Bs</span><strong>{ves(order.totalVesCents)}</strong></div>
+                  <div><span>Equivalente USD</span><span>{money(order.totalCents)}</span></div>
+                  <div><span>Tasa congelada</span><span>Bs. {formatRate(Number(order.exchangeRate))} / USD</span></div>
+                </>
+              ) : (
+                <>
+                  <div><span>Subtotal</span><span>{money(order.subtotalCents)}</span></div>
+                  <div><span>Envío</span><span>{money(order.shippingCents)}</span></div>
+                  <div><span>Comisión ({(order.commissionBps / 100).toFixed(2)}%)</span><span>{money(order.platformFeeCents)}</span></div>
+                  <div><span>Neto vendedor</span><span>{money(order.sellerNetCents)}</span></div>
+                  <div className="total"><span>Total custodiado</span><strong>{money(order.totalCents)}</strong></div>
+                </>
+              )}
             </div>
           </Card>
           {order.inspection && (

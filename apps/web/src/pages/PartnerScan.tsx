@@ -3,7 +3,7 @@ import { Camera, CheckCircle2, QrCode, ScanLine, ShieldCheck, Truck, XCircle } f
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
 import type { Branch, Carrier, Order } from '../types';
-import { money } from '../lib/format';
+import { money, ves } from '../lib/format';
 import {
   Alert,
   Badge,
@@ -24,6 +24,8 @@ interface ScanResult {
     deliveryMethod: string;
     productTitle: string;
     totalCents?: number;
+    paymentCurrency?: 'USD' | 'VES';
+    totalVesCents?: number | null;
     buyer: {
       fullName: string;
       phone?: string;
@@ -269,7 +271,7 @@ export default function PartnerScanPage() {
                   <div><span>Teléfono</span><strong>{scan.order.buyer.phone ?? '—'}</strong></div>
                   <div><span>Entrega</span><strong>{scan.order.deliveryMethod === 'SHIPPING' ? 'Envío' : 'Retiro'}</strong></div>
                   <div><span>Sucursal de retiro</span><strong>{scan.order.pickupBranch.name}</strong></div>
-                  <div><span>Valor a liberar</span><strong>{money(scan.order.totalCents)}</strong></div>
+                  <div><span>Valor a liberar</span><strong>{scan.order.paymentCurrency === 'VES' ? ves(scan.order.totalVesCents) : money(scan.order.totalCents)}</strong><small>{scan.order.paymentCurrency === 'VES' ? 'Pago en bolívares · tasa congelada' : 'Pago en dólares'}</small></div>
                   <div><span>Notas</span><strong>{scan.order.buyer.notes || '—'}</strong></div>
                 </div>
               </Card>

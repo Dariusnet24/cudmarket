@@ -50,7 +50,7 @@ export default function LoginPage() {
             <div><ShieldCheck size={20} /><span><strong>Aliados verificados</strong>Inspección física en cada despacho.</span></div>
           </div>
         </div>
-        <p className="auth-aside-foot">cudmarket.com · Operaciones en USD</p>
+        <p className="auth-aside-foot">cudmarket.com · Operaciones en USD y VES</p>
       </div>
       <div className="auth-form-side">
         <div className="auth-form-wrap">

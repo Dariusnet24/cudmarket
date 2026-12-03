@@ -2,11 +2,19 @@ import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { getNumericSetting } from './settingsService';
 import { AppError } from '../lib/errors';
+import {
+  convertUsdCentsToVesCents,
+  convertVesCentsToUsdCents,
+  getCurrentRate,
+} from './exchangeRateService';
 
 export interface FeeResult {
   feeBps: number;
   feeCents: number;
   netCents: number;
+  usdEquivalentCents?: number;
+  exchangeRate?: number;
+  currency?: 'USD' | 'VES';
 }
 
 export function calculateDepositFee(amountCents: number, feeBps: number): FeeResult {
@@ -56,8 +64,30 @@ export async function resolveDepositFeeBps(amountCents: number): Promise<number>
   return Math.round(upperBound - ratio * (upperBound - lowerBound));
 }
 
-export async function computeDepositQuote(amountCents: number): Promise<FeeResult> {
+export async function computeDepositQuote(
+  amountCents: number,
+  currency: 'USD' | 'VES' = 'USD',
+): Promise<FeeResult> {
   const minDeposit = await getNumericSetting('min_deposit_cents');
+  if (currency === 'VES') {
+    const currentRate = await getCurrentRate();
+    const usdEquivalentCents = convertVesCentsToUsdCents(amountCents, currentRate.rate);
+    if (usdEquivalentCents < minDeposit) {
+      throw new AppError(
+        `El depósito mínimo equivale a $${(minDeposit / 100).toFixed(2)} (Bs. ${((minDeposit * currentRate.rate) / 100).toFixed(2)} a la tasa actual)`,
+        422,
+        'BELOW_MIN_DEPOSIT',
+      );
+    }
+    const feeBps = await resolveDepositFeeBps(usdEquivalentCents);
+    const feeResult = calculateDepositFee(amountCents, feeBps);
+    return {
+      ...feeResult,
+      usdEquivalentCents,
+      exchangeRate: currentRate.rate,
+      currency: 'VES',
+    };
+  }
   if (amountCents < minDeposit) {
     throw new AppError(
       `El depósito mínimo es de $${(minDeposit / 100).toFixed(2)}`,
@@ -66,7 +96,7 @@ export async function computeDepositQuote(amountCents: number): Promise<FeeResul
     );
   }
   const feeBps = await resolveDepositFeeBps(amountCents);
-  return calculateDepositFee(amountCents, feeBps);
+  return { ...calculateDepositFee(amountCents, feeBps), usdEquivalentCents: amountCents, currency: 'USD' };
 }
 
 export async function resolveCommissionBps(userId: string): Promise<number> {
@@ -90,10 +120,36 @@ export function calculateOrderAmounts(
   const totalCents = subtotalCents + shippingCents;
   return {
     subtotalCents,
+    shippingCents,
     platformFeeCents,
     sellerNetCents,
     totalCents,
     commissionBps,
+  };
+}
+
+/**
+ * Equivalencia congelada al momento de la compra. Los montos en Bs se
+ * almacenan en centavos de VES y no se recalculan si la tasa BCV cambia.
+ */
+export function calculateOrderAmountsVes(
+  usdAmounts: ReturnType<typeof calculateOrderAmounts>,
+  exchangeRate: number,
+) {
+  const subtotalVesCents = convertUsdCentsToVesCents(usdAmounts.subtotalCents, exchangeRate);
+  const platformFeeVesCents = convertUsdCentsToVesCents(
+    usdAmounts.platformFeeCents,
+    exchangeRate,
+  );
+  const sellerNetVesCents = subtotalVesCents - platformFeeVesCents;
+  const shippingVesCents = convertUsdCentsToVesCents(usdAmounts.shippingCents, exchangeRate);
+  const totalVesCents = subtotalVesCents + shippingVesCents;
+  return {
+    subtotalVesCents,
+    platformFeeVesCents,
+    sellerNetVesCents,
+    shippingVesCents,
+    totalVesCents,
   };
 }
 

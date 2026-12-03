@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search, ShieldCheck, UserCog, Users } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
-import { date, money, statusLabel } from '../../lib/format';
+import { date, money, ves, statusLabel } from '../../lib/format';
 import { openProtectedFile } from '../../lib/files';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Spinner, Textarea } from '../../components/ui';
 
@@ -19,6 +19,7 @@ interface AdminUser {
   createdAt: string;
   lastLoginAt?: string;
   wallet?: { availableCents: number; escrowCents: number; withdrawableCents: number };
+  vesWallet?: { availableCents: number; escrowCents: number; withdrawableCents: number };
   sellerProfile?: { storeName: string; status: string } | null;
   partnerProfile?: { businessName: string; status: string } | null;
   _count?: { ordersBought: number; ordersSold: number };
@@ -36,6 +37,7 @@ export function AdminUsersPage() {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [creditAmount, setCreditAmount] = useState('');
+  const [creditCurrency, setCreditCurrency] = useState<'USD' | 'VES'>('USD');
   const [creditReason, setCreditReason] = useState('');
 
   async function load() {
@@ -79,6 +81,7 @@ export function AdminUsersPage() {
     try {
       await api.post(`/api/v1/admin/users/${selected.id}/credit`, {
         amountCents: Math.round(Number(creditAmount) * 100),
+        currency: creditCurrency,
         reason: creditReason,
         withdrawable: true,
       });
@@ -133,8 +136,12 @@ export function AdminUsersPage() {
                 </div>
               </div>
               <div className="admin-user-wallet">
-                <span>Disponible</span><strong>{money(user.wallet?.availableCents)}</strong>
+                <span>Disponible USD</span><strong>{money(user.wallet?.availableCents)}</strong>
                 <small>Retirable {money(user.wallet?.withdrawableCents)}</small>
+              </div>
+              <div className="admin-user-wallet">
+                <span>Disponible Bs</span><strong>{ves(user.vesWallet?.availableCents)}</strong>
+                <small>Retirable {ves(user.vesWallet?.withdrawableCents)}</small>
               </div>
               {user.role !== 'MASTER' && user.role !== 'SUBADMIN' && (
                 <Button variant="secondary" size="sm" onClick={() => { setSelected(user); setNewStatus(user.status); }}>
@@ -163,7 +170,13 @@ export function AdminUsersPage() {
             <div className="resolution-box">
               <h3>Crédito manual verificado</h3>
               <p className="muted">Acredita saldo retirable tras verificar un pago o ajuste. Queda auditado.</p>
-              <Field label="Monto (USD)">
+              <Field label="Moneda del crédito">
+                <Select value={creditCurrency} onChange={(event) => setCreditCurrency(event.target.value as 'USD' | 'VES')}>
+                  <option value="USD">USD — dólares</option>
+                  <option value="VES">VES — bolívares</option>
+                </Select>
+              </Field>
+              <Field label={`Monto (${creditCurrency})`}>
                 <Input type="number" step="0.01" min="1" value={creditAmount} onChange={(event) => setCreditAmount(event.target.value)} />
               </Field>
               <Field label="Motivo de la acreditación">

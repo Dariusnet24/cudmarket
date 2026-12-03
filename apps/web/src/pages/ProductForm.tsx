@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import type { Category, Product } from '../types';
 import { Alert, Button, Card, Field, Input, Select, Spinner, Textarea } from '../components/ui';
+import { formatRate, usdToVesCents, ves } from '../lib/format';
+import { useRate } from '../lib/rate';
 
 export default function ProductFormPage() {
   const { id } = useParams();
@@ -16,6 +18,7 @@ export default function ProductFormPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(editing);
   const [saving, setSaving] = useState(false);
+  const { rate } = useRate();
   const [uploading, setUploading] = useState(false);
   const [videoUploading, setVideoUploading] = useState(false);
   const [images, setImages] = useState<Array<{ id?: string; url: string }>>([]);
@@ -194,7 +197,7 @@ export default function ProductFormPage() {
                 <Field label="Modelo"><Input value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} /></Field>
               </div>
               <div className="field-grid">
-                <Field label="Precio (USD)" required>
+                <Field label="Precio (USD)" required hint={rate && form.price ? `≈ ${ves(usdToVesCents(Math.round(Number(form.price) * 100), rate.rate))} · BCV ${formatRate(rate.rate)}` : undefined}>
                   <Input type="number" min="1" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} required />
                 </Field>
                 <Field label="Stock" required>

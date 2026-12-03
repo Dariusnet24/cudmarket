@@ -12,11 +12,7 @@ import {
 } from '../lib/errors';
 import { authenticate, requireKyc } from '../middleware/auth';
 import { financialLimiter, sensitiveLimiter } from '../middleware/rateLimit';
-import {
-  computeDepositQuote,
-  resolveDepositFeeBps,
-  calculateDepositFee,
-} from '../services/feeService';
+import { computeDepositQuote } from '../services/feeService';
 import { getNumericSetting, getSettings } from '../services/settingsService';
 import { decryptPII, encryptPII, maskLast4 } from '../lib/crypto';
 import { writeAudit } from '../services/auditService';
@@ -24,8 +20,15 @@ import { notify } from '../services/notificationService';
 import {
   reserveWithdrawal,
   releaseWithdrawalReservation,
+  reserveVesWithdrawal,
+  releaseVesWithdrawalReservation,
+  getVesWalletSummary,
   withSerializableRetry,
 } from '../services/walletService';
+import {
+  convertVesCentsToUsdCents,
+  getCurrentRate,
+} from '../services/exchangeRateService';
 
 const router = Router();
 router.use(authenticate);
@@ -41,15 +44,41 @@ async function getWallet(userId: string) {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const [wallet, recent] = await Promise.all([
+    const [wallet, vesWallet, recent, vesRecent, rate] = await Promise.all([
       getWallet(req.user!.id),
+      getVesWalletSummary(req.user!.id),
       prisma.ledgerEntry.findMany({
         where: { userId: req.user!.id },
         orderBy: { createdAt: 'desc' },
         take: 10,
       }),
+      prisma.vesLedgerEntry.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+      getCurrentRate(),
     ]);
-    res.json({ data: { wallet, recent } });
+    res.json({ data: { wallet, vesWallet, recent, vesRecent, rate } });
+  }),
+);
+
+router.get(
+  '/ves-ledger',
+  asyncHandler(async (req, res) => {
+    const { skip, take, page, pageSize } = parsePagination(req.query as Record<string, unknown>);
+    const type = typeof req.query.type === 'string' ? req.query.type : undefined;
+    const where = { userId: req.user!.id, ...(type ? { type: type as never } : {}) };
+    const [items, total] = await Promise.all([
+      prisma.vesLedgerEntry.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      prisma.vesLedgerEntry.count({ where }),
+    ]);
+    res.json({ data: items, meta: { page, pageSize, total, pages: Math.ceil(total / pageSize) } });
   }),
 );
 
@@ -75,7 +104,7 @@ router.get(
 router.get(
   '/deposit-info',
   asyncHandler(async (_req, res) => {
-    const [banks, tiers, minDeposit, minWithdrawal, feeMin, feeMax] = await Promise.all([
+    const [banks, tiers, minDeposit, minWithdrawal, feeMin, feeMax, rate] = await Promise.all([
       prisma.platformBankAccount.findMany({
         where: { isActive: true },
         orderBy: { createdAt: 'asc' },
@@ -88,6 +117,7 @@ router.get(
       getNumericSetting('min_withdrawal_cents'),
       getNumericSetting('deposit_fee_min_bps'),
       getNumericSetting('deposit_fee_max_bps'),
+      getCurrentRate(),
     ]);
     res.json({
       data: {
@@ -95,6 +125,7 @@ router.get(
         minWithdrawalCents: minWithdrawal,
         feeRange: { minBps: feeMin, maxBps: feeMax },
         tiers,
+        rate,
         banks: banks.map((b) => ({
           id: b.id,
           bankName: b.bankName,
@@ -112,14 +143,20 @@ router.get(
 
 router.post(
   '/deposit-quote',
-  validateBody(z.object({ amountCents: z.number().int().positive().max(1_000_000_000) })),
+  validateBody(
+    z.object({
+      amountCents: z.number().int().positive().max(2_000_000_000),
+      currency: z.enum(['USD', 'VES']).default('USD'),
+    }),
+  ),
   asyncHandler(async (req, res) => {
-    const quote = await computeDepositQuote(req.body.amountCents);
+    const quote = await computeDepositQuote(req.body.amountCents, req.body.currency);
     const settings = await getSettings();
     res.json({
       data: {
         ...quote,
         amountCents: req.body.amountCents,
+        currency: req.body.currency,
         minDepositCents: settings.min_deposit_cents,
         feeRange: {
           minBps: settings.deposit_fee_min_bps,
@@ -135,7 +172,7 @@ router.post(
   financialLimiter,
   validateBody(
     z.object({
-      amountCents: z.number().int().positive().max(1_000_000_000),
+      amountCents: z.number().int().positive().max(2_000_000_000),
       bankAccountId: z.string().uuid(),
       senderName: z.string().trim().min(3).max(180),
       senderBank: z.string().trim().min(2).max(120),
@@ -145,11 +182,15 @@ router.post(
     }),
   ),
   asyncHandler(async (req, res) => {
-    const quote = await computeDepositQuote(req.body.amountCents);
     const bank = await prisma.platformBankAccount.findFirst({
       where: { id: req.body.bankAccountId, isActive: true },
     });
     if (!bank) throw notFound('Cuenta bancaria oficial no disponible');
+    const currency = bank.currency;
+    const quote = await computeDepositQuote(req.body.amountCents, currency);
+    if (currency === 'VES' && !quote.exchangeRate) {
+      throw conflict('No se pudo obtener la tasa BCV para el depósito en bolívares');
+    }
     let proofUrl: string | null = null;
     if (req.body.proofFileId) {
       const file = await prisma.fileObject.findFirst({
@@ -168,10 +209,13 @@ router.post(
     const deposit = await prisma.depositRequest.create({
       data: {
         userId: req.user!.id,
+        currency,
         amountCents: req.body.amountCents,
         feeBps: quote.feeBps,
         feeCents: quote.feeCents,
         netCents: quote.netCents,
+        exchangeRate: quote.exchangeRate,
+        usdEquivalentCents: quote.usdEquivalentCents,
         senderName: req.body.senderName,
         senderBank: req.body.senderBank,
         senderAccountEncrypted: encryptPII(req.body.senderAccount),
@@ -181,11 +225,15 @@ router.post(
         bankAccountId: bank.id,
       },
     });
+    const amountLabel =
+      currency === 'VES'
+        ? `Bs. ${(req.body.amountCents / 100).toLocaleString('es-VE', { minimumFractionDigits: 2 })}`
+        : `$${(req.body.amountCents / 100).toFixed(2)}`;
     await notify(req.user!.id, {
       type: 'DEPOSIT_PENDING',
       title: 'Depósito en verificación',
-      body: `Registramos tu depósito de $${(req.body.amountCents / 100).toFixed(2)}. Un administrador validará la transferencia.`,
-      data: { depositId: deposit.id },
+      body: `Registramos tu depósito de ${amountLabel}. Un administrador validará la transferencia.`,
+      data: { depositId: deposit.id, currency },
     });
     await writeAudit({
       actorId: req.user!.id,
@@ -194,10 +242,13 @@ router.post(
       entityType: 'DepositRequest',
       entityId: deposit.id,
       after: {
+        currency,
         amountCents: deposit.amountCents,
         feeBps: deposit.feeBps,
         feeCents: deposit.feeCents,
         netCents: deposit.netCents,
+        exchangeRate: deposit.exchangeRate,
+        usdEquivalentCents: deposit.usdEquivalentCents,
         bankReference: deposit.bankReference,
       },
       req,
@@ -206,9 +257,12 @@ router.post(
       data: {
         id: deposit.id,
         status: deposit.status,
+        currency,
         amountCents: deposit.amountCents,
         feeCents: deposit.feeCents,
         netCents: deposit.netCents,
+        exchangeRate: deposit.exchangeRate,
+        usdEquivalentCents: deposit.usdEquivalentCents,
         createdAt: deposit.createdAt,
       },
     });
@@ -243,28 +297,50 @@ router.post(
     }),
   ),
   asyncHandler(async (req, res) => {
-    const min = await getNumericSetting('min_withdrawal_cents');
-    if (req.body.amountCents < min) {
-      throw unprocessable(`El retiro mínimo es de $${(min / 100).toFixed(2)}`);
-    }
     const account = await prisma.userBankAccount.findFirst({
       where: { id: req.body.bankAccountId, userId: req.user!.id },
     });
     if (!account) throw notFound('Cuenta bancaria no encontrada');
-    const wallet = await getWallet(req.user!.id);
-    if (wallet.withdrawableCents < req.body.amountCents) {
-      throw conflict(
-        'Solo puedes retirar ganancias de ventas completadas o saldo acreditado por un administrador',
-      );
+    const currency = account.currency;
+    const min = await getNumericSetting('min_withdrawal_cents');
+    let rateSnapshot: Awaited<ReturnType<typeof getCurrentRate>> | null = null;
+    if (currency === 'VES') {
+      rateSnapshot = await getCurrentRate();
+      const usdEquivalent = convertVesCentsToUsdCents(req.body.amountCents, rateSnapshot.rate);
+      if (usdEquivalent < min) {
+        throw unprocessable(
+          `El retiro mínimo equivale a $${(min / 100).toFixed(2)} (Bs. ${((min * rateSnapshot.rate) / 100).toFixed(2)} a la tasa actual)`,
+        );
+      }
+    } else if (req.body.amountCents < min) {
+      throw unprocessable(`El retiro mínimo es de $${(min / 100).toFixed(2)}`);
+    }
+
+    if (currency === 'VES') {
+      const vesWallet = await getVesWalletSummary(req.user!.id);
+      if (vesWallet.withdrawableCents < req.body.amountCents) {
+        throw conflict(
+          'Solo puedes retirar bolívares de ventas completadas o créditos verificados por un administrador',
+        );
+      }
+    } else {
+      const wallet = await getWallet(req.user!.id);
+      if (wallet.withdrawableCents < req.body.amountCents) {
+        throw conflict(
+          'Solo puedes retirar ganancias de ventas completadas o saldo acreditado por un administrador',
+        );
+      }
     }
 
     const withdrawal = await withSerializableRetry(async (tx) => {
       const created = await tx.withdrawalRequest.create({
         data: {
           userId: req.user!.id,
+          currency,
           amountCents: req.body.amountCents,
           feeCents: 0,
           netCents: req.body.amountCents,
+          exchangeRate: rateSnapshot?.rate,
           bankName: account.bankName,
           accountHolder: account.accountHolder,
           accountNumberEncrypted: account.accountNumberEncrypted,
@@ -274,11 +350,20 @@ router.post(
           status: 'PENDING',
         },
       });
-      await reserveWithdrawal(tx, {
-        userId: req.user!.id,
-        amountCents: req.body.amountCents,
-        withdrawalId: created.id,
-      });
+      if (currency === 'VES' && rateSnapshot) {
+        await reserveVesWithdrawal(tx, {
+          userId: req.user!.id,
+          amountCents: req.body.amountCents,
+          withdrawalId: created.id,
+          exchangeRate: rateSnapshot.rate,
+        });
+      } else {
+        await reserveWithdrawal(tx, {
+          userId: req.user!.id,
+          amountCents: req.body.amountCents,
+          withdrawalId: created.id,
+        });
+      }
       await writeAudit(
         {
           actorId: req.user!.id,
@@ -287,7 +372,9 @@ router.post(
           entityType: 'WithdrawalRequest',
           entityId: created.id,
           after: {
+            currency,
             amountCents: created.amountCents,
+            exchangeRate: created.exchangeRate,
             bankName: created.bankName,
             accountLast4: created.accountNumberLast4,
           },
@@ -298,18 +385,24 @@ router.post(
       return created;
     });
 
+    const amountLabel =
+      currency === 'VES'
+        ? `Bs. ${(withdrawal.amountCents / 100).toLocaleString('es-VE', { minimumFractionDigits: 2 })}`
+        : `$${(withdrawal.amountCents / 100).toFixed(2)}`;
     await notify(req.user!.id, {
       type: 'WITHDRAWAL_PENDING',
       title: 'Retiro en revisión',
-      body: `Tu solicitud de retiro por $${(withdrawal.amountCents / 100).toFixed(2)} está pendiente de aprobación.`,
-      data: { withdrawalId: withdrawal.id },
+      body: `Tu solicitud de retiro por ${amountLabel} está pendiente de aprobación.`,
+      data: { withdrawalId: withdrawal.id, currency },
     });
     res.status(201).json({
       data: {
         id: withdrawal.id,
         status: withdrawal.status,
+        currency,
         amountCents: withdrawal.amountCents,
         netCents: withdrawal.netCents,
+        exchangeRate: withdrawal.exchangeRate,
         createdAt: withdrawal.createdAt,
       },
     });
@@ -348,12 +441,21 @@ router.post(
         data: { status: 'CANCELLED', reviewedAt: new Date(), reviewNotes: 'Cancelado por el usuario' },
       });
       if (changed.count !== 1) throw conflict('El retiro ya fue procesado');
-      await releaseWithdrawalReservation(tx, {
-        userId: withdrawal.userId,
-        amountCents: withdrawal.amountCents,
-        withdrawalId: withdrawal.id,
-        reason: 'Cancelado por el usuario',
-      });
+      if (withdrawal.currency === 'VES') {
+        await releaseVesWithdrawalReservation(tx, {
+          userId: withdrawal.userId,
+          amountCents: withdrawal.amountCents,
+          withdrawalId: withdrawal.id,
+          reason: 'Cancelado por el usuario',
+        });
+      } else {
+        await releaseWithdrawalReservation(tx, {
+          userId: withdrawal.userId,
+          amountCents: withdrawal.amountCents,
+          withdrawalId: withdrawal.id,
+          reason: 'Cancelado por el usuario',
+        });
+      }
       await writeAudit(
         {
           actorId: req.user!.id,

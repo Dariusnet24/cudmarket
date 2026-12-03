@@ -81,6 +81,12 @@ node scripts/generate-secrets.mjs
 
 Copia el bloque a Railway. **No subas `.env` al repositorio.**
 
+### Tasa BCV
+
+La integración usa el endpoint público de Cotizave y no necesita API key para la tasa oficial. Al arrancar, el job de mantenimiento consulta la tasa y la guarda; luego se actualiza cada 6 horas (o cuando la última lectura supera 12 horas). En **Configuración → Tasa BCV**, el Master puede forzar una consulta o fijar una tasa manual auditada.
+
+No configures `EXCHANGE_RATE_FALLBACK` en producción: si Cotizave falla, la plataforma usa la última tasa persistida y la marca como `stale`. Solo si no existe ninguna tasa previa, el checkout en Bs responde `503` y debe corregirse manualmente desde el panel.
+
 ### Recomendadas
 
 | Variable | Valor |
@@ -89,6 +95,9 @@ Copia el bloque a Railway. **No subas `.env` al repositorio.**
 | `TRUST_PROXY` | `1` |
 | `DEEPSEEK_API_KEY` | tu key |
 | `DEEPSEEK_MODEL` | `deepseek-chat` |
+| `COTIZAVE_API_URL` | `https://api.cotizave.com/v1/fx/public/rates` |
+| `COTIZAVE_API_KEY` | opcional; el endpoint público de BCV no la requiere |
+| `EXCHANGE_RATE_CACHE_MINUTES` | `10` |
 | `STORAGE_DRIVER` | `s3` |
 | `S3_ENDPOINT` | endpoint R2 (`https://<account>.r2.cloudflarestorage.com`) |
 | `S3_REGION` | `auto` |

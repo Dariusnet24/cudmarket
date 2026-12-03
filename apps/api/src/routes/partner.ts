@@ -16,6 +16,7 @@ import { consumeQr, scanQr } from '../services/qrService';
 import { assertTransition } from '../services/orderStateMachine';
 import {
   releaseEscrow,
+  releaseVesEscrow,
   withSerializableRetry,
 } from '../services/walletService';
 import { notify } from '../services/notificationService';
@@ -306,6 +307,8 @@ router.post(
             notes: (payload.data.b as any)?.nt,
           },
           totalCents: order.totalCents,
+          paymentCurrency: order.paymentCurrency,
+          totalVesCents: order.totalVesCents,
           seller: order.seller,
           pickupBranch: order.pickupBranch,
           dropoffBranch: order.dropoffBranch,
@@ -622,16 +625,30 @@ router.post(
       });
       if (changed.count !== 1) throw conflict('La orden ya fue retirada o cambió de estado');
       await consumeQr(tx, tokenRow.id, req.user!.id);
-      await releaseEscrow(tx, {
-        buyerId: order.buyerId,
-        sellerId: order.sellerId,
-        totalCents: order.totalCents,
-        sellerNetCents: order.sellerNetCents,
-        platformFeeCents: order.platformFeeCents,
-        shippingCents: order.shippingCents,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-      });
+      if (order.paymentCurrency === 'VES' && order.totalVesCents && order.sellerNetVesCents !== null) {
+        await releaseVesEscrow(tx, {
+          buyerId: order.buyerId,
+          sellerId: order.sellerId,
+          totalVesCents: order.totalVesCents,
+          sellerNetVesCents: order.sellerNetVesCents,
+          platformFeeVesCents: order.platformFeeVesCents ?? 0,
+          shippingVesCents: order.shippingVesCents ?? 0,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          exchangeRate: order.exchangeRate ? Number(order.exchangeRate) : 0,
+        });
+      } else {
+        await releaseEscrow(tx, {
+          buyerId: order.buyerId,
+          sellerId: order.sellerId,
+          totalCents: order.totalCents,
+          sellerNetCents: order.sellerNetCents,
+          platformFeeCents: order.platformFeeCents,
+          shippingCents: order.shippingCents,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+        });
+      }
       await tx.sellerProfile.update({
         where: { userId: order.sellerId },
         data: {
@@ -677,8 +694,8 @@ router.post(
         {
           type: 'ESCROW_RELEASED',
           title: 'Fondos liberados',
-          body: `La orden ${order.orderNumber} fue entregada. $${(order.sellerNetCents / 100).toFixed(2)} acreditaron en tu wallet.`,
-          data: { orderId: order.id, amountCents: order.sellerNetCents },
+          body: `La orden ${order.orderNumber} fue entregada. ${order.paymentCurrency === 'VES' ? 'Bs. ' : '$'}${((order.paymentCurrency === 'VES' ? (order.sellerNetVesCents ?? 0) : order.sellerNetCents) / 100).toFixed(2)} acreditaron en tu wallet ${order.paymentCurrency}.`,
+          data: { orderId: order.id, amountCents: order.sellerNetCents, currency: order.paymentCurrency },
         },
         tx,
       );
@@ -694,6 +711,8 @@ router.post(
             sellerNetCents: order.sellerNetCents,
             platformFeeCents: order.platformFeeCents,
             totalCents: order.totalCents,
+          paymentCurrency: order.paymentCurrency,
+          totalVesCents: order.totalVesCents,
           },
           req,
         },

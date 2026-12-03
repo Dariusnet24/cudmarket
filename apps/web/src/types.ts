@@ -1,4 +1,5 @@
 export type Role = 'BUYER' | 'SELLER' | 'PARTNER' | 'SUBADMIN' | 'MASTER';
+export type Currency = 'USD' | 'VES';
 
 export interface User {
   id: string;
@@ -19,6 +20,16 @@ export interface User {
 }
 
 export interface Wallet {
+  id: string;
+  availableCents: number;
+  escrowCents: number;
+  pendingCents: number;
+  withdrawableCents: number;
+  totalDepositedCents: number;
+  totalWithdrawnCents: number;
+}
+
+export interface VesWallet {
   id: string;
   availableCents: number;
   escrowCents: number;
@@ -133,6 +144,13 @@ export interface Order {
   platformFeeCents: number;
   sellerNetCents: number;
   commissionBps: number;
+  paymentCurrency?: Currency;
+  exchangeRate?: string | number | null;
+  totalVesCents?: number | null;
+  subtotalVesCents?: number | null;
+  shippingVesCents?: number | null;
+  platformFeeVesCents?: number | null;
+  sellerNetVesCents?: number | null;
   quantity: number;
   deliveryMethod: 'PICKUP' | 'SHIPPING';
   productTitle: string;

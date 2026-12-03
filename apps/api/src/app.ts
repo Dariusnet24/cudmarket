@@ -31,6 +31,7 @@ import adminConfigRoutes from './routes/adminConfig';
 import appealRoutes from './routes/appeals';
 import forumRoutes from './routes/forum';
 import publicRoutes from './routes/public';
+import rateRoutes from './routes/rates';
 import { prisma } from './lib/prisma';
 
 export function createApp() {
@@ -83,6 +84,7 @@ export function createApp() {
 
   app.use('/api', globalLimiter);
   app.use('/api/v1/public', publicRoutes);
+  app.use('/api/v1/rates', rateRoutes);
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/users', userRoutes);
   app.use('/api/v1/files', uploadRoutes);

@@ -11,6 +11,8 @@ import {
 import { api } from '../lib/api';
 import type { ApiList, Category, Product } from '../types';
 import { ProductCard } from '../components/ProductCard';
+import { formatRate } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { Button, Input, Select, Spinner } from '../components/ui';
 
 interface ProductMeta {
@@ -32,6 +34,7 @@ export default function MarketplacePage() {
   const [loading, setLoading] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [query, setQuery] = useState(params.get('q') || '');
+  const { rate } = useRate();
 
   const category = params.get('category') || '';
   const condition = params.get('condition') || '';
@@ -197,6 +200,9 @@ export default function MarketplacePage() {
         <div className="container">
           <span className="eyebrow">Marketplace CUDMarket</span>
           <h1>Encuentra tu próximo artículo con confianza</h1>
+          <div className="marketplace-rate">
+            Precios en USD · <strong>Bs. {rate ? formatRate(rate.rate) : '—'}</strong> por USD según BCV
+          </div>
           <form className="marketplace-search" onSubmit={submitSearch}>
             <Search size={18} />
             <input

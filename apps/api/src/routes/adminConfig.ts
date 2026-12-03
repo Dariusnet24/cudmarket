@@ -18,6 +18,12 @@ import { getSettings, setSetting, DEFAULT_SETTINGS } from '../services/settingsS
 import { writeAudit } from '../services/auditService';
 import { notify } from '../services/notificationService';
 import { analyzeForum } from '../services/aiService';
+import {
+  fetchCotizaveRate,
+  getCurrentRate,
+  getRateHistory,
+  setManualRate,
+} from '../services/exchangeRateService';
 
 const router = Router();
 router.use(authenticate, requireRole('SUBADMIN', 'MASTER'));
@@ -224,7 +230,7 @@ const bankSchema = z.object({
   accountNumber: z.string().trim().regex(/^[0-9]{6,30}$/),
   accountType: z.enum(['AHORRO', 'CORRIENTE']),
   rif: z.string().trim().max(32).optional(),
-  currency: z.string().trim().length(3).default('USD'),
+  currency: z.enum(['USD', 'VES']).default('USD'),
   instructions: z.string().trim().max(1000).optional(),
   isActive: z.boolean().optional(),
 });
@@ -909,6 +915,69 @@ router.post(
   }),
 );
 
+// -------------------------------- TASA BCV --------------------------------
+
+router.get(
+  '/exchange-rate',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.FINANCE_VIEW),
+  asyncHandler(async (_req, res) => {
+    const [current, history] = await Promise.all([getCurrentRate(), getRateHistory(30)]);
+    res.json({ data: { current, history } });
+  }),
+);
+
+router.post(
+  '/exchange-rate/refresh',
+  requireRole('MASTER'),
+  asyncHandler(async (req, res) => {
+    const rate = await fetchCotizaveRate();
+    await writeAudit({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'EXCHANGE_RATE_REFRESH',
+      entityType: 'ExchangeRate',
+      entityId: rate.id,
+      after: { rate: rate.rate, effectiveDate: rate.effectiveDate, source: rate.source },
+      req,
+    });
+    res.json({ data: rate });
+  }),
+);
+
+router.post(
+  '/exchange-rate/manual',
+  requireRole('MASTER'),
+  validateBody(
+    z.object({
+      rate: z.number().positive().max(10_000_000),
+      effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      reason: z.string().trim().min(10).max(500),
+    }),
+  ),
+  asyncHandler(async (req, res) => {
+    const rate = await setManualRate(
+      req.body.rate,
+      req.body.effectiveDate,
+      req.user!.id,
+      req.body.reason,
+    );
+    await writeAudit({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'EXCHANGE_RATE_MANUAL',
+      entityType: 'ExchangeRate',
+      entityId: rate.id,
+      after: {
+        rate: rate.rate,
+        effectiveDate: rate.effectiveDate,
+        reason: req.body.reason,
+      },
+      req,
+    });
+    res.json({ data: rate });
+  }),
+);
+
 // -------------------------------- AUDITORIA / FINANZAS --------------------
 
 router.get(
@@ -940,20 +1009,44 @@ router.get(
   '/finance/summary',
   requirePermission(PERMISSIONS.FINANCE_VIEW),
   asyncHandler(async (_req, res) => {
-    const [wallets, platformLedger, deposits, withdrawals, orders] = await Promise.all([
+    const [wallets, vesWallets, platformLedger, deposits, withdrawals, orders] = await Promise.all([
       prisma.wallet.aggregate({
         _sum: { availableCents: true, escrowCents: true, pendingCents: true, withdrawableCents: true },
       }),
-      prisma.platformLedgerEntry.groupBy({ by: ['type'], _sum: { amountCents: true }, _count: { _all: true } }),
-      prisma.depositRequest.groupBy({ by: ['status'], _sum: { amountCents: true, feeCents: true }, _count: { _all: true } }),
-      prisma.withdrawalRequest.groupBy({ by: ['status'], _sum: { amountCents: true }, _count: { _all: true } }),
+      prisma.vesWallet.aggregate({
+        _sum: { availableCents: true, escrowCents: true, pendingCents: true, withdrawableCents: true },
+      }),
+      prisma.platformLedgerEntry.groupBy({
+        by: ['type', 'currency'],
+        _sum: { amountCents: true },
+        _count: { _all: true },
+      }),
+      prisma.depositRequest.groupBy({
+        by: ['status', 'currency'],
+        _sum: { amountCents: true, feeCents: true },
+        _count: { _all: true },
+      }),
+      prisma.withdrawalRequest.groupBy({
+        by: ['status', 'currency'],
+        _sum: { amountCents: true },
+        _count: { _all: true },
+      }),
       prisma.order.aggregate({
         where: { status: 'COMPLETED' },
         _sum: { totalCents: true, platformFeeCents: true },
         _count: { _all: true },
       }),
     ]);
-    res.json({ data: { wallets: wallets._sum, platformLedger, deposits, withdrawals, orders } });
+    res.json({
+      data: {
+        wallets: wallets._sum,
+        vesWallets: vesWallets._sum,
+        platformLedger,
+        deposits,
+        withdrawals,
+        orders,
+      },
+    });
   }),
 );
 

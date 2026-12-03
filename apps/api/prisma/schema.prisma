@@ -22,6 +22,12 @@ enum Role {
   MASTER
 }
 
+// Moneda de liquidación. La contabilidad interna mantiene centavos por moneda.
+enum Currency {
+  USD
+  VES
+}
+
 enum UserStatus {
   ACTIVE
   PENDING_VERIFICATION
@@ -199,6 +205,7 @@ model User {
   partnerProfile         PartnerProfile?
   adminPermissions       SubAdminPermission[]
   wallet                 Wallet?
+  vesWallet              VesWallet?
   agencies               UserAgency[]
   bankAccounts           UserBankAccount[]
   products               Product[]
@@ -498,44 +505,52 @@ model ProductImage {
 // ----------------------------- ORDENES / ESCROW ---------------------------
 
 model Order {
-  id               String         @id @default(uuid()) @db.Uuid
-  orderNumber      String         @unique @db.VarChar(32)
-  clientRequestId  String?        @unique @db.VarChar(100)
-  buyerId          String         @db.Uuid
-  sellerId         String         @db.Uuid
-  productId        String         @db.Uuid
-  quantity         Int            @default(1)
-  currency         String         @default("USD") @db.VarChar(3)
-  unitPriceCents   Int
-  subtotalCents    Int
-  shippingCents    Int            @default(0)
-  platformFeeCents Int
-  sellerNetCents   Int
-  totalCents       Int
-  buyerWithdrawableSpentCents Int @default(0)
-  commissionBps    Int
-  status           OrderStatus    @default(PENDING_PAYMENT)
-  escrowStatus     EscrowStatus   @default(NONE)
-  deliveryMethod   DeliveryMethod
-  carrierId        String?        @db.Uuid
-  dropoffBranchId  String?        @db.Uuid
-  pickupBranchId   String         @db.Uuid
-  buyerNotes       String?        @db.VarChar(1000)
-  sellerNotes      String?        @db.VarChar(1000)
-  trackingCode     String?        @db.VarChar(80)
-  productTitle     String         @db.VarChar(180)
-  productImageUrl  String?
-  escrowHeldAt     DateTime?
-  inspectionAt     DateTime?
-  shippedAt        DateTime?
-  readyAt          DateTime?
-  completedAt      DateTime?
-  cancelledAt      DateTime?
-  cancelReason     String?        @db.VarChar(1000)
-  refundReason     String?        @db.VarChar(1000)
-  refundedAt       DateTime?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  id                             String         @id @default(uuid()) @db.Uuid
+  orderNumber                    String         @unique @db.VarChar(32)
+  clientRequestId                String?        @unique @db.VarChar(100)
+  buyerId                        String         @db.Uuid
+  sellerId                       String         @db.Uuid
+  productId                      String         @db.Uuid
+  quantity                       Int            @default(1)
+  currency                       String         @default("USD") @db.VarChar(3)
+  unitPriceCents                 Int
+  subtotalCents                  Int
+  shippingCents                  Int            @default(0)
+  platformFeeCents               Int
+  sellerNetCents                 Int
+  totalCents                     Int
+  buyerWithdrawableSpentCents    Int            @default(0)
+  paymentCurrency                Currency       @default(USD)
+  exchangeRate                   Decimal?       @db.Decimal(18, 4)
+  totalVesCents                  Int?
+  subtotalVesCents               Int?
+  shippingVesCents               Int?
+  platformFeeVesCents            Int?
+  sellerNetVesCents              Int?
+  buyerVesWithdrawableSpentCents Int            @default(0)
+  commissionBps                  Int
+  status                         OrderStatus    @default(PENDING_PAYMENT)
+  escrowStatus                   EscrowStatus   @default(NONE)
+  deliveryMethod                 DeliveryMethod
+  carrierId                      String?        @db.Uuid
+  dropoffBranchId                String?        @db.Uuid
+  pickupBranchId                 String         @db.Uuid
+  buyerNotes                     String?        @db.VarChar(1000)
+  sellerNotes                    String?        @db.VarChar(1000)
+  trackingCode                   String?        @db.VarChar(80)
+  productTitle                   String         @db.VarChar(180)
+  productImageUrl                String?
+  escrowHeldAt                   DateTime?
+  inspectionAt                   DateTime?
+  shippedAt                      DateTime?
+  readyAt                        DateTime?
+  completedAt                    DateTime?
+  cancelledAt                    DateTime?
+  cancelReason                   String?        @db.VarChar(1000)
+  refundReason                   String?        @db.VarChar(1000)
+  refundedAt                     DateTime?
+  createdAt                      DateTime       @default(now())
+  updatedAt                      DateTime       @updatedAt
 
   buyer          User                 @relation("OrderBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
   seller         User                 @relation("OrderSeller", fields: [sellerId], references: [id], onDelete: Restrict)
@@ -667,6 +682,66 @@ model Wallet {
   @@index([updatedAt])
 }
 
+model VesWallet {
+  id                  String           @id @default(uuid()) @db.Uuid
+  userId              String           @unique @db.Uuid
+  availableCents      Int              @default(0)
+  escrowCents         Int              @default(0)
+  pendingCents        Int              @default(0)
+  withdrawableCents   Int              @default(0)
+  totalDepositedCents Int              @default(0)
+  totalWithdrawnCents Int              @default(0)
+  version             Int              @default(0)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledger              VesLedgerEntry[]
+
+  @@index([updatedAt])
+}
+
+model VesLedgerEntry {
+  id                     String          @id @default(uuid()) @db.Uuid
+  walletId               String          @db.Uuid
+  userId                 String          @db.Uuid
+  type                   LedgerType
+  direction              LedgerDirection
+  amountCents            Int
+  availableAfterCents    Int
+  escrowAfterCents       Int
+  pendingAfterCents      Int
+  withdrawableAfterCents Int
+  exchangeRate           Decimal?        @db.Decimal(18, 4)
+  referenceType          String?         @db.VarChar(40)
+  referenceId            String?         @db.Uuid
+  description            String          @db.VarChar(300)
+  idempotencyKey         String          @unique @db.VarChar(120)
+  metadata               Json?
+  createdAt              DateTime        @default(now())
+  wallet                 VesWallet       @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([userId, createdAt])
+  @@index([referenceType, referenceId])
+}
+
+model ExchangeRate {
+  id            String   @id @default(uuid()) @db.Uuid
+  base          String   @default("USD") @db.VarChar(3)
+  quote         String   @default("VES") @db.VarChar(3)
+  market        String   @default("bcv") @db.VarChar(32)
+  rate          Decimal  @db.Decimal(18, 4)
+  source        String   @default("cotizave") @db.VarChar(40)
+  effectiveDate DateTime @db.Date
+  fetchedAt     DateTime @default(now())
+  isManual      Boolean  @default(false)
+  raw           Json?
+  createdAt     DateTime @default(now())
+
+  @@index([market, effectiveDate])
+  @@index([fetchedAt])
+}
+
 model LedgerEntry {
   id                     String          @id @default(uuid()) @db.Uuid
   walletId               String          @db.Uuid
@@ -696,6 +771,7 @@ model PlatformLedgerEntry {
   id             String          @id @default(uuid()) @db.Uuid
   type           String          @db.VarChar(40)
   direction      LedgerDirection
+  currency       Currency        @default(USD)
   amountCents    Int
   referenceType  String?         @db.VarChar(40)
   referenceId    String?         @db.Uuid
@@ -718,7 +794,7 @@ model PlatformBankAccount {
   accountNumberLast4     String           @db.VarChar(4)
   accountType            String           @db.VarChar(40)
   rif                    String?          @db.VarChar(32)
-  currency               String           @default("USD") @db.VarChar(3)
+  currency               Currency         @default(USD)
   instructions           String?          @db.VarChar(1000)
   isActive               Boolean          @default(true)
   createdById            String?          @db.Uuid
@@ -747,10 +823,13 @@ model DepositFeeTier {
 model DepositRequest {
   id                     String               @id @default(uuid()) @db.Uuid
   userId                 String               @db.Uuid
+  currency               Currency             @default(USD)
   amountCents            Int
   feeBps                 Int
   feeCents               Int
   netCents               Int
+  exchangeRate           Decimal?             @db.Decimal(18, 4)
+  usdEquivalentCents     Int?
   method                 String               @default("TRANSFER") @db.VarChar(40)
   senderName             String               @db.VarChar(180)
   senderBank             String               @db.VarChar(120)
@@ -777,6 +856,7 @@ model DepositRequest {
 model UserBankAccount {
   id                     String   @id @default(uuid()) @db.Uuid
   userId                 String   @db.Uuid
+  currency               Currency @default(USD)
   bankName               String   @db.VarChar(120)
   accountHolder          String   @db.VarChar(180)
   accountNumberEncrypted String
@@ -793,9 +873,11 @@ model UserBankAccount {
 model WithdrawalRequest {
   id                     String           @id @default(uuid()) @db.Uuid
   userId                 String           @db.Uuid
+  currency               Currency         @default(USD)
   amountCents            Int
   feeCents               Int              @default(0)
   netCents               Int
+  exchangeRate           Decimal?         @db.Decimal(18, 4)
   bankName               String           @db.VarChar(120)
   accountHolder          String           @db.VarChar(180)
   accountNumberEncrypted String

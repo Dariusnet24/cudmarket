@@ -66,8 +66,14 @@ Este documento es operativo. Marca cada control antes de habilitar dinero real.
 - [x] `withdrawableCents` separado de `availableCents`.
 - [x] Wallet sin endpoints de edición de saldo directa.
 - [x] PlatformLedger para comisiones/fees/fletes/retiros/ajustes.
-- [ ] Conciliación diaria: `ledger` vs wallet vs plataforma.
-- [ ] Alertas si `wallet.escrow != sum(orders HELD)`.
+- [x] Wallets USD y VES separadas; ninguna conversión implícita entre ellas.
+- [x] Tasa BCV congelada por orden y por depósito en Bs; no se recalcula al liquidar.
+- [x] Comisión, flete y neto del vendedor se liquidan en la moneda de la orden.
+- [x] Retiro VES solo desde `VesWallet.withdrawableCents`; no se permite retirar Bs contra saldo USD.
+- [x] Histórico `ExchangeRate` append-only con fuente, fecha efectiva y auditoría de overrides.
+- [x] Validación de tasa positiva y límite máximo; fallback a última tasa conocida marcada `stale`.
+- [ ] Conciliación diaria: `ledger` vs wallet vs plataforma, por moneda.
+- [ ] Alertas si `wallet.escrow != sum(orders HELD)` o `vesWallet.escrow != sum(orders VES HELD)`.
 
 ---
 

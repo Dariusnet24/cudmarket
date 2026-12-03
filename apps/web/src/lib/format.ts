@@ -7,6 +7,37 @@ export function money(cents?: number | null, currency = 'USD'): string {
   }).format(value);
 }
 
+export function ves(cents?: number | null): string {
+  const value = (cents ?? 0) / 100;
+  const number = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+  return `Bs. ${number}`;
+}
+
+export function moneyIn(currency: 'USD' | 'VES' | string | undefined, cents?: number | null): string {
+  return currency === 'VES' ? ves(cents) : money(cents);
+}
+
+export function usdToVesCents(usdCents?: number | null, rate?: number | null): number {
+  if (!usdCents || !rate) return 0;
+  return Math.round(usdCents * rate);
+}
+
+export function vesToUsdCents(vesCents?: number | null, rate?: number | null): number {
+  if (!vesCents || !rate) return 0;
+  return Math.round(vesCents / rate);
+}
+
+export function formatRate(rate?: number | null): string {
+  if (!rate) return '—';
+  return new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(rate);
+}
+
 export function compactMoney(cents?: number | null): string {
   const value = (cents ?? 0) / 100;
   if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;

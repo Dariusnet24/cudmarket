@@ -4,7 +4,7 @@ import { ArrowRight, Package, Search, ShoppingBag, Store } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type { Order } from '../types';
-import { date, money, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../lib/format';
+import { date, money, ves, ORDER_STATUS_LABELS, ORDER_STATUS_TONE } from '../lib/format';
 import { Badge, EmptyState, Input, Spinner, Tabs } from '../components/ui';
 
 const BUYER_TABS = [
@@ -108,7 +108,7 @@ export default function OrdersPage() {
                 </div>
               </div>
               <div className="order-total">
-                <strong>{money(isSeller ? order.sellerNetCents : order.totalCents)}</strong>
+                <strong>{order.paymentCurrency === 'VES' ? ves(isSeller ? order.sellerNetVesCents : order.totalVesCents) : money(isSeller ? order.sellerNetCents : order.totalCents)}</strong>
                 <span>{isSeller ? 'neto' : 'total'}</span>
                 <ArrowRight size={17} />
               </div>

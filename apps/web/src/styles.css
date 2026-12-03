@@ -1085,3 +1085,172 @@ h1, h2, h3 { letter-spacing: -0.025em; }
   .modal { max-height: 94vh; }
   .qr-frame img { width: 220px; height: 220px; }
 }
+
+/* ------------------------- Bimoneda USD / VES ------------------------- */
+.bcv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid rgba(201, 162, 39, 0.35);
+  border-radius: 999px;
+  background: rgba(201, 162, 39, 0.09);
+  color: var(--navy);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bcv-chip span {
+  color: var(--gold-dark, #8a6d12);
+  font-size: 0.64rem;
+  letter-spacing: 0.06em;
+}
+.app-rate { margin-right: 4px; }
+.product-price-ves {
+  color: var(--muted);
+  font-size: 0.77rem;
+  font-weight: 600;
+  margin: -4px 0 9px;
+}
+.hero-bcv {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 16px 0 4px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.74rem;
+}
+.hero-bcv span:nth-child(2) { opacity: 0.45; }
+.marketplace-rate {
+  margin-top: 8px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 0.82rem;
+}
+.marketplace-rate strong { color: var(--gold); }
+.buy-price-ves {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.payment-currency-box {
+  margin: 14px 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2, #faf9f5);
+}
+.payment-currency-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 8px;
+}
+.payment-currency-toggle button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--navy);
+  text-align: left;
+  cursor: pointer;
+}
+.payment-currency-toggle button strong { font-size: 0.83rem; }
+.payment-currency-toggle button small { color: var(--muted); font-size: 0.72rem; }
+.payment-currency-toggle button.active {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(201, 162, 39, 0.15);
+  background: #fffdf5;
+}
+.payment-currency-toggle button:disabled { opacity: 0.55; cursor: not-allowed; }
+.muted-note { color: var(--muted); font-size: 0.72rem !important; }
+.rate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 18px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  border-radius: 16px;
+  background: linear-gradient(110deg, #fffdf5, #fff);
+}
+.rate-banner strong { display: block; margin: 2px 0; font-size: 1.15rem; color: var(--navy); }
+.rate-banner small { color: var(--muted); font-size: 0.7rem; }
+.rate-banner-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+.rate-banner-note svg { flex: none; color: var(--emerald); margin-top: 2px; }
+.wallet-section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 22px 0 10px;
+}
+.wallet-section-title h2 { font-size: 1rem; margin: 0; color: var(--navy); }
+.wallet-section-title span { color: var(--muted); font-size: 0.74rem; }
+.wallet-note {
+  display: flex;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 14px 16px;
+  border-radius: 13px;
+  background: var(--surface-2, #faf9f5);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.wallet-note svg { color: var(--gold-dark, #8a6d12); flex: none; margin-top: 2px; }
+.wallet-note strong { color: var(--navy); }
+.wallet-note p { margin: 3px 0 0; }
+.rate-frozen {
+  margin-top: 7px !important;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(201, 162, 39, 0.09);
+  color: var(--navy) !important;
+  font-size: 0.76rem !important;
+}
+.rate-admin-hero {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.rate-admin-hero > div {
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2, #faf9f5);
+}
+.rate-admin-hero span { display: block; color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.rate-admin-hero strong { display: block; margin: 4px 0 2px; color: var(--navy); font-size: 1.05rem; }
+.rate-admin-hero small { color: var(--muted); font-size: 0.68rem; }
+.amount-positive { color: var(--emerald) !important; font-weight: 700; }
+.amount-negative { color: var(--danger, #b42318) !important; font-weight: 700; }
+@media (max-width: 860px) {
+  .bcv-chip { display: none; }
+  .rate-banner { flex-direction: column; align-items: flex-start; }
+  .rate-admin-hero { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .rate-admin-hero { grid-template-columns: 1fr; }
+  .payment-currency-toggle { grid-template-columns: 1fr; }
+  .wallet-section-title { flex-direction: column; gap: 2px; }
+}

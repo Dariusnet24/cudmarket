@@ -19,7 +19,8 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type { Order, Product } from '../types';
-import { money, ORDER_STATUS_LABELS, date, statusLabel } from '../lib/format';
+import { money, ves, ORDER_STATUS_LABELS, date, statusLabel, usdToVesCents } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { Badge, Button, Card, EmptyState, Spinner, StatCard } from '../components/ui';
 
 export default function DashboardPage() {
@@ -83,7 +84,9 @@ export default function DashboardPage() {
 
 function BuyerDashboard({ data, user }: { data: any; user: any }) {
   const wallet = data?.wallet?.wallet;
+  const vesWallet = data?.wallet?.vesWallet;
   const orders: Order[] = data?.orders ?? [];
+  const { rate } = useRate();
   return (
     <div>
       <div className="dashboard-greeting">
@@ -108,10 +111,10 @@ function BuyerDashboard({ data, user }: { data: any; user: any }) {
         </Card>
       )}
       <div className="stats-grid stats-grid-4">
-        <StatCard label="Saldo disponible" value={money(wallet?.availableCents)} icon={<Wallet size={19} />} tone="gold" hint="Para compras" />
-        <StatCard label="En custodia" value={money(wallet?.escrowCents)} icon={<ShieldCheck size={19} />} tone="blue" hint="Pedidos activos" />
-        <StatCard label="Compras totales" value={orders.length} icon={<Package size={19} />} hint="Últimas órdenes" />
-        <StatCard label="Agencias guardadas" value={data?.agencies?.length ?? '—'} icon={<Store size={19} />} hint="Sucursales de retiro" />
+        <StatCard label="Saldo disponible USD" value={money(wallet?.availableCents)} icon={<Wallet size={19} />} tone="gold" hint={rate ? `≈ ${ves(usdToVesCents(wallet?.availableCents, rate.rate))}` : 'Para compras'} />
+        <StatCard label="Saldo disponible Bs" value={ves(vesWallet?.availableCents)} icon={<Wallet size={19} />} tone="green" hint="Para compras pagadas en Bs" />
+        <StatCard label="En custodia USD" value={money(wallet?.escrowCents)} icon={<ShieldCheck size={19} />} tone="blue" hint="Pedidos activos" />
+        <StatCard label="En custodia Bs" value={ves(vesWallet?.escrowCents)} icon={<ShieldCheck size={19} />} tone="blue" hint="Pedidos en bolívares" />
       </div>
       <div className="dashboard-grid">
         <Card className="dashboard-main-card">
@@ -169,7 +172,9 @@ function BuyerDashboard({ data, user }: { data: any; user: any }) {
 
 function SellerDashboard({ data, user }: { data: any; user: any }) {
   const wallet = data?.wallet?.wallet;
+  const vesWallet = data?.wallet?.vesWallet;
   const orders: Order[] = data?.orders ?? [];
+  const { rate } = useRate();
   const products: Product[] = data?.products ?? [];
   const active = products.filter((product) => product.status === 'ACTIVE').length;
   const pending = products.filter((product) => product.status === 'PENDING_REVIEW').length;
@@ -187,9 +192,9 @@ function SellerDashboard({ data, user }: { data: any; user: any }) {
         </div>
       </div>
       <div className="stats-grid stats-grid-4">
-        <StatCard label="Saldo retirable" value={money(wallet?.withdrawableCents)} icon={<Banknote size={19} />} tone="gold" hint="Ganancias de ventas" />
-        <StatCard label="En custodia" value={money(wallet?.escrowCents)} icon={<ShieldCheck size={19} />} tone="blue" hint="Ventas en proceso" />
-        <StatCard label="Productos activos" value={active} icon={<Store size={19} />} hint={`${pending} en revisión`} />
+        <StatCard label="Retirable USD" value={money(wallet?.withdrawableCents)} icon={<Banknote size={19} />} tone="gold" hint="Ganancias de ventas USD" />
+        <StatCard label="Retirable Bs" value={ves(vesWallet?.withdrawableCents)} icon={<Banknote size={19} />} tone="green" hint="Ganancias de ventas en Bs" />
+        <StatCard label="En custodia" value={money(wallet?.escrowCents)} icon={<ShieldCheck size={19} />} tone="blue" hint="Ventas USD en proceso" />
         <StatCard label="Ventas completadas" value={seller?.completedOrders ?? 0} icon={<BadgeCheck size={19} />} tone="green" hint={`${seller?.ratingAvg?.toFixed(1) ?? '—'} ★`} />
       </div>
       <div className="dashboard-grid">
@@ -336,6 +341,12 @@ function AdminDashboard({ data }: { data: any }) {
               <div><span>Disponible</span><strong>{money(finance.liabilities?.availableCents)}</strong></div>
               <div><span>En custodia</span><strong>{money(finance.liabilities?.escrowCents)}</strong></div>
               <div><span>Retirable</span><strong>{money(finance.liabilities?.withdrawableCents)}</strong></div>
+              {finance.vesLiabilities && (
+                <>
+                  <div><span>Disponible Bs</span><strong>{ves(finance.vesLiabilities?.availableCents)}</strong></div>
+                  <div><span>En custodia Bs</span><strong>{ves(finance.vesLiabilities?.escrowCents)}</strong></div>
+                </>
+              )}
             </div>
           )}
         </Card>

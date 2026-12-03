@@ -210,10 +210,22 @@ erDiagram
 ### 3.5 Wallet y contabilidad
 
 #### `Wallet`
-- 1:1 con `User`, `currency` USD.
+- 1:1 con `User`, moneda USD.
 - `availableCents`, `escrowCents`, `pendingCents`, `withdrawableCents`.
 - `totalDepositedCents`, `totalWithdrawnCents`, `version`.
 - Índice `updatedAt`.
+
+#### `VesWallet`
+- 1:1 con `User`, mismos cuatro buckets y acumulados, pero en centavos de VES.
+- Separada de `Wallet` para que una obligación en Bs nunca se mezcle con una en USD.
+
+#### `VesLedgerEntry`
+- Append-only espejo de `LedgerEntry` para VES, con snapshot de saldos, `exchangeRate` congelada y referencias.
+- `idempotencyKey` único global; prefijos `ves-*`.
+
+#### `ExchangeRate`
+- Histórico de tasas: `base=USD`, `quote=VES`, `market=bcv`, `rate DECIMAL(18,4)`, `effectiveDate`, `source`, `fetchedAt`, `isManual`, `raw`.
+- La API toma la lectura más reciente por `fetchedAt`. Las tasas manuales quedan auditadas.
 
 #### `LedgerEntry`
 - Append-only por usuario, con snapshot de los 4 saldos después del movimiento.
@@ -223,6 +235,7 @@ erDiagram
 
 #### `PlatformLedgerEntry`
 - Contabilidad de la plataforma (comisiones, fees, fletes, retiros, ajustes).
+- `currency` USD|VES; `amountCents` está en la moneda indicada.
 - `idempotencyKey` único.
 - Índices `(type,createdAt)`, `(referenceType,referenceId)`.
 
@@ -232,11 +245,13 @@ erDiagram
 
 #### `PlatformBankAccount`
 - Cuentas oficiales; número cifrado AES-256-GCM y últimos 4.
+- `currency` USD|VES. El formulario de depósito usa la moneda de la cuenta elegida.
 - Solo Master crea/edita/desactiva; se muestran a usuarios autenticados para depositar.
 - `isActive`.
 
 #### `DepositRequest`
-- `userId`, `amountCents`, `feeBps`, `feeCents`, `netCents`.
+- `userId`, `currency`, `amountCents`, `feeBps`, `feeCents`, `netCents`.
+- Para VES: `exchangeRate` congelada y `usdEquivalentCents` de referencia.
 - Datos del remitente: nombre, banco, cuenta cifrada, últimos 4, referencia.
 - `proofUrl`, `bankAccountId`, `status`, revisión.
 - Único `(userId, bankReference)` para evitar duplicados.
@@ -244,10 +259,12 @@ erDiagram
 
 #### `UserBankAccount`
 - Cuentas de retiro del usuario; número cifrado y últimos 4.
+- `currency` USD|VES; el retiro se hace desde la wallet de esa moneda.
 - `isDefault`.
 
 #### `WithdrawalRequest`
-- Snapshot de cuenta destino, `amountCents`, `netCents`, `status`, revisión, `paymentReference`, `paidAt`.
+- Snapshot de cuenta destino, `currency`, `amountCents`, `netCents`, `status`, revisión, `paymentReference`, `paidAt`.
+- Para VES se guarda `exchangeRate` de referencia.
 - Índices `(status,createdAt)`, `(userId,createdAt)`.
 
 ### 3.6 Reputación, apelaciones y foro

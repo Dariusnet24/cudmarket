@@ -173,6 +173,7 @@ router.get(
     res.json({
       data: accounts.map((a) => ({
         id: a.id,
+        currency: a.currency,
         bankName: a.bankName,
         accountHolder: a.accountHolder,
         accountNumberLast4: a.accountNumberLast4,
@@ -189,6 +190,7 @@ router.post(
   sensitiveLimiter,
   validateBody(
     z.object({
+      currency: z.enum(['USD', 'VES']).default('USD'),
       bankName: z.string().trim().min(2).max(120),
       accountHolder: z.string().trim().min(3).max(180),
       accountNumber: z.string().trim().regex(/^[0-9]{6,30}$/, 'Número de cuenta inválido'),
@@ -207,6 +209,7 @@ router.post(
     const account = await prisma.userBankAccount.create({
       data: {
         userId: req.user!.id,
+        currency: req.body.currency,
         bankName: req.body.bankName,
         accountHolder: req.body.accountHolder,
         accountNumberEncrypted: encryptPII(req.body.accountNumber),
@@ -222,7 +225,7 @@ router.post(
       action: 'BANK_ACCOUNT_CREATE',
       entityType: 'UserBankAccount',
       entityId: account.id,
-      after: { bankName: account.bankName, last4: account.accountNumberLast4 },
+      after: { bankName: account.bankName, last4: account.accountNumberLast4, currency: account.currency },
       req,
     });
     res.status(201).json({

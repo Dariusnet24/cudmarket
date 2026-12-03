@@ -2,12 +2,15 @@ import { Link } from 'react-router-dom';
 import { MapPin, ShieldCheck, Star } from 'lucide-react';
 import type { Product } from '../types';
 import { assetUrl } from '../lib/api';
-import { money } from '../lib/format';
+import { money, usdToVesCents, ves } from '../lib/format';
+import { useRate } from '../lib/rate';
 import { Badge } from './ui';
 
 export function ProductCard({ product }: { product: Product }) {
   const seller = product.seller?.sellerProfile;
   const image = product.images?.[0]?.url;
+  const { rate } = useRate();
+  const vesPrice = rate ? usdToVesCents(product.priceCents, rate.rate) : null;
   return (
     <Link to={`/product/${product.slug}`} className="product-card">
       <div className="product-media">
@@ -31,6 +34,7 @@ export function ProductCard({ product }: { product: Product }) {
         <span className="product-category">{product.category?.name}</span>
         <h3>{product.title}</h3>
         <div className="product-price">{money(product.priceCents)}</div>
+        {vesPrice !== null && <div className="product-price-ves">≈ {ves(vesPrice)}</div>}
         <div className="product-meta">
           <span>
             <MapPin size={13} /> {product.city || 'Venezuela'}

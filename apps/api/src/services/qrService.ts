@@ -130,6 +130,8 @@ export async function issueQr(params: {
     pk: compactBranch(order.pickupBranch),
     ttl: order.productTitle.slice(0, 120),
     amt: order.totalCents,
+    cur: order.paymentCurrency,
+    amtv: order.totalVesCents,
   };
   if (params.purpose === 'SELLER_DROP_OFF') {
     data.dp = compactBranch(branch);

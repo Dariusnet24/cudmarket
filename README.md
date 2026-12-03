@@ -28,7 +28,9 @@
 - **Escrow real:** el comprador paga, el dinero queda retenido y solo se libera cuando retira con su QR.
 - **Doble QR cifrado:** QR de despacho del vendedor (datos de envío cifrados) y QR único de retiro del comprador. AES-256-GCM + HMAC-SHA256, expiración y un solo uso.
 - **Aliado comercial:** escáner con cámara, formulario de inspección física, certificación nuevo/usado, daños, coincidencia con imágenes, tracking y transporte.
-- **Wallet con ledger inmutable:** saldo disponible, en custodia, pendiente y retirable.
+- **Wallet multimoneda USD/VES:** saldos separados en dólares y bolívares, con equivalencia BCV del día y tasa congelada por orden o depósito.
+- **Tasa BCV automática:** integración con Cotizave (`/v1/fx/public/rates`), histórico auditable, actualización periódica y override manual del Master.
+- **Wallet con ledger inmutable:** saldo disponible, en custodia, pendiente y retirable para USD y VES.
 - **Depósitos y retiros manuales:** validación administrativa, fee escalonado 0.15%–0.30%, cuentas oficiales configurables.
 - **KYC avanzado:** cédula/RIF, documentos, selfie, cifrado de PII y revisión administrativa.
 - **Video obligatorio para persona natural:** producto físico + fecha + nombre CUDMarket.
@@ -201,11 +203,14 @@ Estados: `ESCROW_HELD → AWAITING_DROPOFF → IN_INSPECTION → READY_FOR_PICKU
 
 ## Reglas de dinero
 
-- **Depósitos:** solo a cuentas oficiales; aprobación manual; fee escalonado 0.15%–0.30%.
-- **Retiros:** únicamente desde ventas completadas o crédito verificado por un administrador.
-- **Compras:** descuentan saldo disponible; el escrow queda bloqueado.
-- **Ventas:** el neto se acredita como retirable al completar la entrega.
-- **Ledger:** cada movimiento tiene `idempotencyKey` único y snapshot de saldos.
+- **Doble moneda:** los precios se publican en USD; la tienda muestra el equivalente en Bs a la tasa BCV vigente. El comprador puede pagar con saldo USD o saldo VES.
+- **Tasa congelada:** al crear una orden en Bs se guarda `exchangeRate` y el total en `totalVesCents`. Si la tasa cambia después, la orden conserva su equivalencia. Los depósitos en Bs también congelan la tasa al registrarse.
+- **Sin riesgo FX para la plataforma:** los saldos VES son bolívares reales y los saldos USD son dólares reales. La comisión y el neto del vendedor se liquidan en la misma moneda del pago; no hay reconversión oculta.
+- **Depósitos:** solo a cuentas oficiales; aprobación manual; fee escalonado 0.15%–0.30% calculado por equivalente USD y cobrado en la moneda del depósito.
+- **Retiros:** únicamente desde ventas completadas o crédito verificado por un administrador, en la moneda de la cuenta destino.
+- **Compras:** descuentan saldo disponible; el escrow queda bloqueado en la moneda elegida.
+- **Ventas:** el neto se acredita como retirable al completar la entrega, en USD o VES según la orden.
+- **Ledger:** cada movimiento tiene `idempotencyKey` único y snapshot de saldos; los asientos VES viven en `VesLedgerEntry`.
 - **Niveles:** cuanto mayor el volumen/reputación, menor la comisión (8% → 2.5%).
 
 ---
