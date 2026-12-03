@@ -297,7 +297,9 @@ npm run prisma:migrate # migraciones en desarrollo
 - Backend, frontend, base de datos, migración, seed y configuración de Railway: **completos**.
 - Flujo E2E de escrow/QR/inspección/retiro: **probado**.
 - Build de producción y typecheck: **pasando**.
-- Despliegue en Railway: requiere credenciales válidas del proyecto y configuración de variables/dominio. Ver guía.
+- **Despliegue activo en Railway:** https://cudmarket-production.up.railway.app
+- Dominio `cudmarket.com`: registros CNAME creados en Railway, pendiente de actualización DNS por el propietario.
+- Detalle del despliegue: [`docs/06-produccion.md`](./docs/06-produccion.md).
 
 ---
 
